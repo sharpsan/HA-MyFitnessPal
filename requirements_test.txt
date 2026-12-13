@@ -1,0 +1,4 @@
+# Test tools, pinned so runs are reproducible. 0.13.375 pins Home Assistant
+# 2026.10.4 and requires Python >= 3.14. The integration's own requirement
+# (mfp-api) is read from its manifest.json.
+pytest-homeassistant-custom-component==0.13.375

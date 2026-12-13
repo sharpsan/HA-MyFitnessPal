@@ -18,3 +18,9 @@ section-order = [
 
 [tool.ruff.lint.isort.sections]
 home-assistant = ["homeassistant"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+addopts = "-p no:cacheprovider"
