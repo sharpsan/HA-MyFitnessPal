@@ -200,8 +200,7 @@ A major credit goes to **Nathan Walker / Rift-Walker**, creator of [`mfp-api`](h
 - `main` tracks the current tested/stable version.
 - `dev` is used for active development and prerelease verification before promotion to `main`.
 - Pushes to development are checked with Python/Ruff, frontend syntax/ESLint, Hassfest/HACS validation, CodeQL and release-version sanity checks.
-- Prerelease publishing waits for the required checks on the exact release commit before creating its tag and GitHub prerelease.
-- Release order is: finish code → bump version/cache wiring → verify all required checks → publish the verified prerelease/tag.
+- Releases are made by hand from a commit whose checks have passed; no workflow publishes or moves a branch.
 
 ## Current status
 
