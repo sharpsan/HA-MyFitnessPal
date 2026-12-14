@@ -279,6 +279,7 @@ class HAMyFitnessPalCard extends HTMLElement {
 
     const changed =
       previous?.locale?.language !== hass?.locale?.language ||
+      previous?.locale?.time_format !== hass?.locale?.time_format ||
       previous?.config?.unit_system?.mass !== hass?.config?.unit_system?.mass ||
       previous?.config?.unit_system?.volume !== hass?.config?.unit_system?.volume ||
       previous?.config?.time_zone !== hass?.config?.time_zone;
@@ -531,10 +532,12 @@ class HAMyFitnessPalCard extends HTMLElement {
   _formatNumber(value, decimals = 0) {
     const number = this._number(value);
     if (!Number.isFinite(number)) return "–";
-    return new Intl.NumberFormat(this._locale(), {
+    const text = new Intl.NumberFormat(this._locale(), {
       minimumFractionDigits: 0,
       maximumFractionDigits: decimals,
     }).format(number);
+    // A value just under zero rounds to zero: without its minus sign.
+    return /^[-\u2212]0(?:[.,]0+)?$/.test(text) ? text.slice(1) : text;
   }
 
   _progress(value, goal) {
@@ -592,7 +595,8 @@ class HAMyFitnessPalCard extends HTMLElement {
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[_-]+/g, " ")
-      .replace(/\s+/g, " ");
+      .replace(/\s+/g, " ")
+      .trim();
   }
 
   _mealInfo(raw) {
@@ -684,8 +688,14 @@ class HAMyFitnessPalCard extends HTMLElement {
   // Assistant's time zone (the browser's if that is missing or not a zone).
   // One without is a wall-clock time and is shown as written.
   _time(value) {
-    if (value === null || value === undefined || value === "") return null;
+    // Only text with a time of day in it: a bare date or a number would get
+    // a time invented for it.
+    if (typeof value !== "string" || !/[T ]\d{2}:\d{2}/.test(value)) return null;
     const options = { hour: "2-digit", minute: "2-digit" };
+    // The person's own choice of 12 or 24 hours, when they made one.
+    const format = this._hass?.locale?.time_format;
+    if (format === "12") options.hour12 = true;
+    else if (format === "24") options.hourCycle = "h23";
 
     if (typeof value === "string") {
       const clock = /[T ](\d{2}):(\d{2})(?::\d{2}(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?\s*$/i.exec(value.trim());
@@ -746,7 +756,9 @@ class HAMyFitnessPalCard extends HTMLElement {
     const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, name) => values[name]);
     const parts = [];
 
-    const waiting = this._time(message?.waiting_until);
+    // A wait that has already ended is not announced.
+    const until = Date.parse(message?.waiting_until);
+    const waiting = until > Date.now() ? this._time(message.waiting_until) : null;
     if (waiting) parts.push(fill(t.noticeWaiting, { time: waiting }));
 
     const stale = kinds.filter(([name]) => sources[name]?.stale === true);

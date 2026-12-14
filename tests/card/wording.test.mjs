@@ -145,6 +145,18 @@ test("known meals keep their labels and order, others follow in the order first 
   assert.deepEqual(labels(swedish), ["Frukost", "Middag", "Kvällssnacks", "Zeta brunch", "Alpha <b>"]);
 });
 
+test("meal names with separators at either end join their meal", () => {
+  const meals = [
+    mealOf("Dinner", { energy: 1 }),
+    mealOf("Dinner-", { energy: 2 }),
+    mealOf("_Dinner", { energy: 4 }),
+    mealOf("-evening_snacks_", { energy: 8 }),
+  ];
+  const { card } = open(dayMessage({ meals }));
+  assert.deepEqual(labels(card), ["Dinner", "Evening snacks"]);
+  assert.match(text(card), /Dinner 7 kcal/);
+});
+
 // 5. Water unit ---------------------------------------------------------------
 
 test("water is shown in mL by default and with metric units", () => {
@@ -210,6 +222,83 @@ test("a start time that is not a time is left out", () => {
   assert.equal(startRow("2026-01-01T25:99:00", {}), null);
 });
 
+// The person's own choice of a 12 or 24 hour clock.
+const sv24 = "21:15";
+const swedishTwelve = /^09:15\s?\S+/;
+
+test("the 12/24-hour setting decides how workout start times are shown", () => {
+  const start = "2026-01-01T12:15:00Z";
+  const tokyo = { timeZone: "Asia/Tokyo" };
+  assert.equal(startRow(start, { ...tokyo, timeFormat: "12" }), "09:15 PM");
+  assert.equal(startRow(start, { ...tokyo, timeFormat: "24" }), "21:15");
+  assert.equal(startRow(start, { ...tokyo, timeFormat: "24", ...sv }), sv24);
+  const twelve = startRow(start, { ...tokyo, timeFormat: "12", ...sv });
+  assert.match(twelve, swedishTwelve);
+  assert.notEqual(twelve, sv24);
+  // Wall-clock times follow it too.
+  assert.equal(startRow("2026-01-01T19:05:00", { timeFormat: "24" }), "19:05");
+});
+
+test("with the language's own default chosen, or none, the language decides", () => {
+  const start = "2026-01-01T12:15:00Z";
+  for (const timeFormat of ["language", "system", undefined, "", 5]) {
+    const options = { timeZone: "Asia/Tokyo", timeFormat };
+    assert.equal(startRow(start, options), "09:15 PM", String(timeFormat));
+    assert.equal(startRow(start, { ...options, ...sv }), sv24, String(timeFormat));
+  }
+});
+
+test("a change of the 12/24-hour setting re-renders", () => {
+  const message = withSources({}, { waiting_until: "2099-01-01T12:15:00+00:00" });
+  const { card, connection } = open(message, { timeZone: "UTC", timeFormat: "12" });
+  assert.equal(notice(card).textContent, "Not asking MyFitnessPal until 12:15 PM.");
+  card.hass = fakeHass({ connection, timeZone: "UTC", timeFormat: "24" });
+  assert.equal(notice(card).textContent, "Not asking MyFitnessPal until 12:15.");
+  card.hass = fakeHass({ connection, timeZone: "UTC", timeFormat: "12" });
+  assert.equal(notice(card).textContent, "Not asking MyFitnessPal until 12:15 PM.");
+});
+
+test("the notice's times follow the setting in both languages", () => {
+  const message = withSources(
+    { diary: source({ ok: false, stale: true, updated: "2026-01-01T15:45:00+00:00" }) },
+    { waiting_until: "2099-01-01T13:00:00+00:00" },
+  );
+  const options = { timeZone: "UTC", timeFormat: "24" };
+  assert.equal(
+    notice(open(message, options).card).textContent,
+    "Not asking MyFitnessPal until 13:00. Showing the diary from 15:45.",
+  );
+  assert.equal(
+    notice(open(message, { ...options, ...sv }).card).textContent,
+    "Frågar inte MyFitnessPal förrän 13:00. Visar dagboken från 15:45.",
+  );
+  const twelve = notice(open(message, { ...options, timeFormat: "12", ...sv }).card).textContent;
+  assert.match(twelve, /förrän 01:00\s?\S+\. Visar dagboken från 03:45\s?\S+\./);
+  assert.equal(
+    notice(open(message, { ...options, timeFormat: "12" }).card).textContent,
+    "Not asking MyFitnessPal until 01:00 PM. Showing the diary from 03:45 PM.",
+  );
+});
+
+test("_time gives nothing where there is no time of day, and invents none", () => {
+  const card = open(null).card;
+  for (const value of ["2026-01-01", "12:15", "12:15:00", 1767269700000, 12, null, undefined, "", {}]) {
+    assert.equal(card._time(value), null, String(value));
+  }
+  assert.notEqual(card._time("2026-01-01T12:15:00"), null);
+});
+
+test("a number never reads -0", () => {
+  const card = open(null).card;
+  assert.equal(card._formatNumber(-0), "0");
+  assert.equal(card._formatNumber(-0.4), "0");
+  assert.equal(card._formatNumber(-0.04, 1), "0");
+  assert.equal(card._formatNumber(-0.4, 0), "0");
+  assert.equal(card._formatNumber(-3, 0), "-3");
+  assert.equal(card._formatNumber(-0.06, 1), "-0.1");
+  assert.equal(card._formatNumber(0.04, 1), "0");
+});
+
 // 7. Notices ------------------------------------------------------------------
 
 const source = (extra = {}) => ({ ok: true, stale: false, error: null, updated: "2026-01-01T12:00:00+00:00", ...extra });
@@ -233,12 +322,25 @@ test("a notice is one themed status line above the first section, keyed", () => 
 });
 
 test("waiting names the time in Home Assistant's time zone", () => {
-  const message = withSources({}, { waiting_until: "2026-01-01T12:15:00+00:00" });
+  // A time still to come: a wait that has ended is not announced.
+  const message = withSources({}, { waiting_until: "2099-01-01T12:15:00+00:00" });
   assert.equal(notice(open(message, { timeZone: "Asia/Tokyo" }).card).textContent, "Not asking MyFitnessPal until 09:15 PM.");
   assert.equal(
     notice(open(message, { timeZone: "Asia/Tokyo", config: { language: "sv" } }).card).textContent,
     "Frågar inte MyFitnessPal förrän 21:15.",
   );
+});
+
+test("a wait that has already ended is not announced", () => {
+  for (const waitingUntil of ["2020-01-01T12:15:00+00:00", "2020-01-01T12:15:00", "not a time"]) {
+    const message = withSources({}, { waiting_until: waitingUntil });
+    assert.equal(notice(open(message, { timeZone: "UTC" }).card), null, waitingUntil);
+  }
+  const stale = withSources(
+    { diary: source({ ok: false, stale: true, updated: "2026-01-01T12:15:00+00:00" }) },
+    { waiting_until: "2020-01-01T12:15:00+00:00" },
+  );
+  assert.equal(notice(open(stale, { timeZone: "UTC" }).card).textContent, "Showing the diary from 12:15 PM.");
 });
 
 test("stale kinds are named in a list with the oldest time", () => {
@@ -293,7 +395,7 @@ test("the parts are combined in a fixed order: waiting, stale, missing", () => {
       diary: source({ ok: false, stale: true, updated: "2026-01-01T12:15:00+00:00" }),
       goals: source({ ok: false }),
     },
-    { waiting_until: "2026-01-01T13:00:00+00:00" },
+    { waiting_until: "2099-01-01T13:00:00+00:00" },
   );
   const { card } = open(message, { timeZone: "UTC" });
   assert.equal(

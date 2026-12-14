@@ -134,5 +134,6 @@ async def async_unload_entry(
         return False
 
     coordinator: MyFitnessPalCoordinator = entry.runtime_data
+    await coordinator.async_wait_idle()
     await hass.async_add_executor_job(coordinator.close)
     return True

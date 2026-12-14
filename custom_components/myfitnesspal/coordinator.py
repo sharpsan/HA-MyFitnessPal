@@ -88,6 +88,7 @@ _REMEMBERED = (
     "_goals_fail_kind",
     "_rejected_token",
     "_water_wait_kind",
+    "_last_round_ok",
 )
 
 _PARSE_ERRORS = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
@@ -183,6 +184,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         self._goals_fail_kind = "unavailable"
         self._rejected_token: str | None = None
         self._water_wait_kind = "throttled"
+        self._last_round_ok = True
         self._update_lock = asyncio.Lock()
         # What a reload must not forget: when MyFitnessPal was last asked,
         # the goals on hand, a refused token and the last day read. Without
@@ -287,7 +289,21 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                 values[name] = calls[name]()
             except MfpError as err:
                 errors[name] = err
-                stop = isinstance(err, (MfpRejected, MfpThrottled)) or err.sign_in
+                # Stop after a refusal, a "slow down", or a failed renewal of
+                # the sign-in, however it failed: the next read would only
+                # try the same renewal again.
+                # A refusal of the goals alone, after the diary answered, is
+                # not the sign-in failing: the water read still goes ahead.
+                goals_alone = (
+                    name == "goals"
+                    and isinstance(err, MfpRejected)
+                    and "diary" in values
+                )
+                stop = (
+                    (isinstance(err, (MfpRejected, MfpThrottled)) and not goals_alone)
+                    or err.sign_in
+                    or (isinstance(err, MfpUnavailable) and not client.signed_in)
+                )
         return values, errors, client.refresh_token
 
     @property
@@ -314,6 +330,15 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
     def _is_paused(self, key: str, shared: str, now: datetime) -> bool:
         return self._wait(key, shared, now) is not None
 
+    async def async_wait_idle(self) -> None:
+        """Wait for an update that is under way to finish.
+
+        Called before unloading, so the update's renewed sign-in is saved and
+        nothing it does lands after a new coordinator has taken over.
+        """
+        async with self._update_lock:
+            pass
+
     def request_goals(self) -> None:
         """Read the goals again on the next update, however recent they are."""
         self._goals_wanted = True
@@ -336,7 +361,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         """
         now = dt_util.utcnow()
         last = self._last_asked
-        if last is not None and now - last < MANUAL_REFRESH_MIN_GAP:
+        if last is not None and timedelta(0) <= now - last < MANUAL_REFRESH_MIN_GAP:
             wait = int((MANUAL_REFRESH_MIN_GAP - (now - last)).total_seconds()) + 1
             raise HomeAssistantError(
                 f"MyFitnessPal was refreshed a moment ago; try again in {wait} seconds"
@@ -405,10 +430,16 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         # Whatever asks for an update (the schedule, the button, a service
         # call), MyFitnessPal is asked at most once a minute.
         # The one exception is a new day: what is held is yesterday's.
-        if self._last_asked is not None and now - self._last_asked < MIN_REQUEST_GAP:
+        # A clock that was set back does not count as "a moment ago".
+        if (
+            self._last_asked is not None
+            and timedelta(0) <= now - self._last_asked < MIN_REQUEST_GAP
+        ):
             # After a reload the day read before it is still good.
             held = self.data if self.data is not None else self._memory.get("data")
-            if held is None:
+            # Only what the last round itself produced: if that round failed,
+            # an older day on hand is not brought back as current.
+            if held is None or not self._last_round_ok:
                 raise UpdateFailed("MyFitnessPal was asked a moment ago")
             if held.date == target_date.isoformat():
                 return held
@@ -442,6 +473,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             if not goals_due:
                 skip.add("goals")
             self._last_asked = now
+            self._last_round_ok = False
             self._goals_wanted = False
             values, errors, refresh_token = await self.hass.async_add_executor_job(
                 self._read, target_date, frozenset(skip)
@@ -451,8 +483,12 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
 
         # The diary and goals reads prove whether the sign-in still holds; a
         # refusal from the water host alone does not.
+        # A refusal of the goals alone, in an update whose diary read worked,
+        # is the goals read failing, not the sign-in: it waits its hour.
         for name, err in errors.items():
             if isinstance(err, MfpRejected) and name != "water":
+                if name == "goals" and "diary" in values:
+                    continue
                 self._rejected_token = self.entry.data.get(CONF_REFRESH_TOKEN)
                 raise ConfigEntryAuthFailed("MyFitnessPal refused the sign-in") from err
         for name, err in errors.items():
@@ -538,7 +574,13 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             elif paused:
                 kind = "waiting"
             elif name == "water" and water_paused:
-                kind = self._water_wait_kind
+                # A wait every account shares is always a "slow down".
+                shared = self._pauses.get(SHARED_WATER_WAIT)
+                kind = (
+                    "throttled"
+                    if shared is not None and now < shared
+                    else self._water_wait_kind
+                )
             else:
                 kind = _error_kind(errors.get(name))
 
@@ -598,6 +640,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         if diary and not diary["entries"]:
             totals = {**{key: 0.0 for key in goals}, **totals}
 
+        self._last_round_ok = True
         return MyFitnessPalData(
             date=target_date.isoformat(),
             totals=totals,

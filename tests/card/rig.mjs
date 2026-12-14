@@ -81,13 +81,14 @@ export function fakeConnection({ reject = null, defer = false } = {}) {
   };
 }
 
-export function fakeHass({ language = "en", mass = "kg", volume, timeZone, connection } = {}) {
+export function fakeHass({ language = "en", mass = "kg", volume, timeZone, timeFormat, connection } = {}) {
   const unitSystem = { mass };
   if (volume !== undefined) unitSystem.volume = volume;
   const hass = {
     locale: { language },
     config: { unit_system: unitSystem },
   };
+  if (timeFormat !== undefined) hass.locale.time_format = timeFormat;
   if (timeZone !== undefined) hass.config.time_zone = timeZone;
   if (connection) hass.connection = connection;
   return hass;

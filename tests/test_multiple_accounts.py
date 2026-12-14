@@ -356,8 +356,12 @@ async def test_a_third_account_is_numbered_by_its_position(hass, accounts):
             state = hass.states.get(entity_id)
             if state is not None:
                 assert "example" not in state.attributes.get("friendly_name", "")
+    # Looked up per entry: iterating the registry itself differs between
+    # Home Assistant versions.
     assert "example" not in "".join(
-        d.name or "" for d in dr.async_get(hass).devices
+        d.name or ""
+        for entry in (first, second, third)
+        for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     )
 
 
@@ -577,6 +581,23 @@ async def test_a_water_throttle_is_shared_but_pauses_only_water(
     assert SHARED_WATER_WAIT not in _record(hass)
 
 
+async def test_the_shared_water_wait_is_reported_as_throttled_whatever_the_own_failure(
+    hass, accounts, freezer
+):
+    first, second = await accounts.both()
+    accounts.b.water_ml.side_effect = MfpRejected("refused")
+    await _refresh(hass, freezer, second)
+    assert second.runtime_data.data.sources["water"].error == "rejected"
+
+    # Another account is told to slow down: the wait is everyone's.
+    accounts.a.water_ml.side_effect = MfpThrottled("slow down", 7200)
+    await _refresh(hass, freezer, first)
+    assert SHARED_WATER_WAIT in _record(hass)
+    await _refresh(hass, freezer, second)
+    assert second.runtime_data.data.sources["water"].error == "throttled"
+    assert first.runtime_data.data.sources["water"].error == "throttled"
+
+
 # 4. What stays per account --------------------------------------------------------
 
 
@@ -675,6 +696,9 @@ async def test_reauth_of_one_account_with_the_others_credentials_is_refused(
     # Its own credentials do reconnect it, and the other one is untouched.
     accounts.a.diary.side_effect = None
     accounts.a.refresh_token = "renewed-token"
+    # Signing in again takes a while: the reload that follows is not within a
+    # minute of the refused round, which would be retried instead.
+    freezer.tick(MIN_REQUEST_GAP + timedelta(seconds=1))
     with patch(LOGIN, return_value=(A.user, "renewed-token")):
         result = await hass.config_entries.flow.async_configure(
             flow["flow_id"], {"username": A.name, "password": "example-password"}

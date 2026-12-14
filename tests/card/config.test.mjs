@@ -73,7 +73,7 @@ test("the notice is not a section and stays first", () => {
   const connection = fakeConnection();
   const card = mount({ language: "en", sections: ["diary"] }, fakeHass({ connection }));
   cards.push(card);
-  connection.push({ ...message, waiting_until: "2026-01-01T12:30:00" });
+  connection.push({ ...message, waiting_until: "2099-01-01T12:30:00" });
   assert.equal(card.shadowRoot.querySelector(".stack").firstElementChild.dataset.key, "notice");
   assert.deepEqual(order(card), ["diary"]);
 });

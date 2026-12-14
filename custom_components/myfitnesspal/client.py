@@ -12,6 +12,7 @@ from contextlib import contextmanager
 import datetime
 import math
 import re
+import time
 from typing import Any
 
 import httpx
@@ -226,6 +227,19 @@ class Client:
         except BaseException:
             self.close()
             raise
+
+    @property
+    def signed_in(self) -> bool:
+        """Return whether the sign-in on hand is still good for a request.
+
+        False means the next request has to renew it first.
+        """
+        try:
+            expires_at = self._lib._session.user_token.expires_at  # noqa: SLF001
+            # The library renews half a minute early; so does this answer.
+            return float(expires_at) - 30 > time.time()
+        except (AttributeError, TypeError, ValueError):
+            return False
 
     @property
     def refresh_token(self) -> str:

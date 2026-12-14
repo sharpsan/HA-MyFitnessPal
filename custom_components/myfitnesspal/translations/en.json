@@ -1,0 +1,83 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect MyFitnessPal",
+        "description": "Sign in once. Your password is used only during setup and is not stored by the integration.",
+        "data": {
+          "username": "Email or username",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect MyFitnessPal",
+        "description": "Enter your MyFitnessPal credentials again to renew access.",
+        "data": {
+          "username": "Email or username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to MyFitnessPal.",
+      "invalid_auth": "The MyFitnessPal credentials were rejected.",
+      "wrong_account": "Please sign in with the same MyFitnessPal account.",
+      "throttled": "MyFitnessPal is limiting sign-ins right now. Try again later.",
+      "unknown": "An unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This MyFitnessPal account is already configured.",
+      "reauth_successful": "Reconnected to MyFitnessPal."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MyFitnessPal options",
+        "description": "Scheduled updates are never more often than every 15 minutes. Changes apply from the next update.",
+        "data": {
+          "update_interval": "Minutes between updates",
+          "slower_overnight": "Update hourly from 00:00 to 06:00"
+        },
+        "data_description": {
+          "update_interval": "How often today's diary and water are read: 15, 30 or 60 minutes.",
+          "slower_overnight": "Between midnight and 06:00 (Home Assistant's time zone) updates are hourly, then the interval above applies again."
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "refresh": {"name": "Refresh"}
+    },
+    "sensor": {
+      "calories": {"name": "Calories"},
+      "carbohydrates": {"name": "Carbohydrates"},
+      "protein": {"name": "Protein"},
+      "fat": {"name": "Fat"},
+      "fiber": {"name": "Fiber"},
+      "sugar": {"name": "Sugar"},
+      "saturated_fat": {"name": "Saturated fat"},
+      "polyunsaturated_fat": {"name": "Polyunsaturated fat"},
+      "monounsaturated_fat": {"name": "Monounsaturated fat"},
+      "trans_fat": {"name": "Trans fat"},
+      "cholesterol": {"name": "Cholesterol"},
+      "sodium": {"name": "Sodium"},
+      "potassium": {"name": "Potassium"},
+      "added_sugars": {"name": "Added sugars"},
+      "calorie_goal": {"name": "Calorie goal"},
+      "calories_remaining": {"name": "Calories remaining"},
+      "carbohydrates_goal": {"name": "Carbohydrates goal"},
+      "carbohydrates_remaining": {"name": "Carbohydrates remaining"},
+      "protein_goal": {"name": "Protein goal"},
+      "protein_remaining": {"name": "Protein remaining"},
+      "fat_goal": {"name": "Fat goal"},
+      "fat_remaining": {"name": "Fat remaining"},
+      "water": {"name": "Water"},
+      "diary": {"name": "Nutrition diary"},
+      "exercise_calories": {"name": "Exercise calories"},
+      "exercise_duration": {"name": "Exercise duration"},
+      "exercise_diary": {"name": "Exercise diary"}
+    }
+  }
+}

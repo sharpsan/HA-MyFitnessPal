@@ -7,6 +7,7 @@ answered by httpx.MockTransport.
 import base64
 import datetime
 from pathlib import Path
+import time
 from unittest.mock import patch
 
 import httpx
@@ -675,10 +676,44 @@ def test_source_has_no_home_assistant_import():
 def test_client_does_not_expose_the_library_client():
     c = make(Server())
     public = [name for name in dir(c) if not name.startswith("_")]
-    assert sorted(public) == ["close", "diary", "goals", "refresh_token", "water_ml"]
+    assert sorted(public) == [
+        "close",
+        "diary",
+        "goals",
+        "refresh_token",
+        "signed_in",
+        "water_ml",
+    ]
     for name in public:
         value = getattr(type(c), name)
         assert not isinstance(value, mfp_api.MfpClient)
+    c.close()
+
+
+def test_a_new_client_is_not_signed_in_until_a_read_signs_it_in():
+    server = Server(**{DIARY: json_reply({"items": []})})
+    c = make(server)
+    assert c.signed_in is False
+    c.diary(DAY)
+    assert c.signed_in is True
+    c.close()
+
+
+def test_a_client_whose_access_token_has_expired_is_not_signed_in():
+    server = Server(**{DIARY: json_reply({"items": []})})
+    c = make(server)
+    c.diary(DAY)
+    assert c.signed_in is True
+    c._lib._session.user_token.expires_at = time.time() - 1
+    assert c.signed_in is False
+    c.close()
+
+
+@pytest.mark.parametrize("session", [None, object()])
+def test_a_client_without_a_usable_session_is_not_signed_in(session):
+    c = make(Server())
+    c._lib._session = session
+    assert c.signed_in is False
     c.close()
 
 

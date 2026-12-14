@@ -70,3 +70,9 @@ def test_the_card_address_carries_the_version_and_a_file_stamp():
     assert first == "/myfitnesspal_static/ha-myfitnesspal-card.js?v=1.2.3-1f"
     assert card_url("1.2.3", 0x20) != first
     assert card_url("1.2.4", 0x1F) != first
+
+
+def test_english_translations_are_a_copy_of_strings():
+    # Home Assistant loads only translations/<language>.json for a custom
+    # integration, so English names come from this copy.
+    assert _load("translations/en.json") == _load("strings.json")

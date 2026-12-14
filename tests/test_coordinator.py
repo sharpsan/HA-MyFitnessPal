@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+import threading
 import time
 from unittest.mock import MagicMock, patch
 
@@ -189,22 +190,70 @@ async def test_each_update_asks_diary_then_goals_then_water(hass, setup):
     assert client.goals.call_count == 1
 
 
-@pytest.mark.parametrize(
-    ("failing", "later"),
-    [("diary", ["goals", "water_ml"]), ("goals", ["water_ml"])],
-)
-async def test_nothing_more_is_asked_after_a_rejection(hass, setup, failing, later):
+async def test_nothing_more_is_asked_after_a_rejection(hass, setup):
     client = _client()
     entry = await setup(client)
     client.reset_mock()
-    getattr(client, failing).side_effect = MfpRejected("refused")
+    client.diary.side_effect = MfpRejected("refused")
     _want_goals(entry)
     await _refresh(hass, entry)
 
-    asked = _asked(client)
-    assert failing in asked
-    assert not set(later) & set(asked)
+    assert _asked(client) == ["diary"]
     assert _reauth_sources(hass) == [SOURCE_REAUTH]
+
+
+async def test_a_refused_goals_read_after_a_good_diary_is_a_goals_failure(
+    hass, setup, freezer
+):
+    client = _client()
+    entry = await setup(client)
+    coordinator = entry.runtime_data
+    freezer.tick(timedelta(hours=7))
+    client.reset_mock()
+    client.goals.side_effect = MfpRejected("refused")
+    await _refresh(hass, entry)
+
+    # The goals read failed; the sign-in is not in question, so the water
+    # read still goes ahead.
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert _reauth_sources(hass) == []
+    assert coordinator.last_update_success is True
+    assert coordinator._rejected_token is None
+    goals = coordinator.data.sources["goals"]
+    assert (goals.ok, goals.stale, goals.error) == (False, True, "rejected")
+    assert coordinator.data.sources["diary"].ok is True
+    assert _state(hass, "calorie_goal").state == "2000.0"
+
+    # Retried after an hour, not at every update.
+    freezer.tick(timedelta(minutes=30))
+    client.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+    assert coordinator.data.sources["goals"].error == "rejected"
+    freezer.tick(timedelta(minutes=30))
+    client.goals.side_effect = None
+    client.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert coordinator.data.sources["goals"].ok is True
+    assert _reauth_sources(hass) == []
+
+
+async def test_a_refused_goals_read_without_a_good_diary_is_a_refused_sign_in(
+    hass, setup, freezer
+):
+    client = _client()
+    entry = await setup(client)
+    freezer.tick(timedelta(hours=7))
+    client.reset_mock()
+    # The diary failed in a way that does not stop the reads.
+    client.diary.side_effect = MfpBadReply("odd")
+    client.goals.side_effect = MfpRejected("refused")
+    await _refresh(hass, entry)
+
+    assert _asked(client)[:2] == ["diary", "goals"]
+    assert _reauth_sources(hass) == [SOURCE_REAUTH]
+    assert entry.runtime_data._rejected_token == OLD_TOKEN
 
 
 async def test_a_rejection_from_water_alone_does_not_start_reauth(hass, setup):
@@ -463,8 +512,7 @@ async def test_rejection_starts_reauth(hass, setup):
     entry = await setup(client)
     assert _reauth_sources(hass) == []
 
-    client.goals.side_effect = MfpRejected("refused")
-    _want_goals(entry)
+    client.diary.side_effect = MfpRejected("refused")
     await _refresh(hass, entry)
     assert _reauth_sources(hass) == [SOURCE_REAUTH]
 
@@ -487,11 +535,49 @@ async def test_an_outage_never_starts_reauth(hass, setup, error):
 async def test_an_outage_during_token_refresh_keeps_polling(hass, setup):
     client = _client()
     entry = await setup(client)
+    # The sign-in has run out, so the diary read failed while renewing it.
+    client.signed_in = False
     client.diary.side_effect = MfpUnavailable("sign-in unavailable")
+    client.reset_mock()
     await _refresh(hass, entry)
 
+    # The reads after it would only repeat the renewal: they are not made.
+    assert _asked(client) == ["diary"]
     assert _reauth_sources(hass) == []
+    assert entry.runtime_data.last_update_success is True
+    assert entry.runtime_data.data.sources["diary"].error == "unavailable"
+    assert entry.runtime_data.data.sources["water"].error == "skipped"
     assert entry.runtime_data._unsub_refresh is not None
+
+
+async def test_a_data_read_failing_with_a_valid_sign_in_does_not_stop_the_rest(
+    hass, setup
+):
+    client = _client()
+    entry = await setup(client)
+    client.signed_in = True
+    client.diary.side_effect = MfpUnavailable("down")
+    _want_goals(entry)
+    client.reset_mock()
+    await _refresh(hass, entry)
+
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert entry.runtime_data.data.sources["goals"].ok is True
+    assert entry.runtime_data.data.sources["water"].ok is True
+
+
+async def test_a_failed_goals_read_without_a_sign_in_ends_the_update_too(
+    hass, setup
+):
+    client = _client()
+    entry = await setup(client)
+    client.signed_in = False
+    client.goals.side_effect = MfpUnavailable("down")
+    _want_goals(entry)
+    client.reset_mock()
+    await _refresh(hass, entry)
+
+    assert _asked(client) == ["diary", "goals"]
 
 
 async def test_an_outage_waits_before_asking_again(hass, setup, freezer):
@@ -1285,6 +1371,85 @@ async def test_unload_closes_the_client(hass, setup):
     client.close.assert_called_once_with()
 
 
+async def _a_moment(hass):
+    """Let a started task run (the frozen clock rules out asyncio.sleep)."""
+    await hass.async_add_executor_job(time.sleep, 0.2)
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+async def _start_a_blocked_update(hass, setup, freezer):
+    """Return the entry, its client and the events of an update held in flight."""
+    client = _client()
+    entry = await setup(client)
+    entered, release = threading.Event(), threading.Event()
+    day = _client().diary.return_value
+
+    def blocked_diary(_day):
+        entered.set()
+        assert release.wait(10)
+        # The library renews the sign-in on the way.
+        client.refresh_token = "renewed-refresh-token"
+        return day
+
+    client.diary.side_effect = blocked_diary
+    freezer.tick(timedelta(minutes=15))
+    update = hass.async_create_task(entry.runtime_data.async_refresh())
+    assert await hass.async_add_executor_job(entered.wait, 10)
+    return entry, client, release, update
+
+
+async def test_unload_waits_for_an_update_under_way_and_saves_its_token(
+    hass, setup, freezer
+):
+    entry, client, release, update = await _start_a_blocked_update(
+        hass, setup, freezer
+    )
+    unload = hass.async_create_task(hass.config_entries.async_unload(entry.entry_id))
+    await _a_moment(hass)
+    # The update has not finished, so the client is still open.
+    assert not unload.done()
+    client.close.assert_not_called()
+
+    release.set()
+    assert await unload
+    await update
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert entry.data[CONF_REFRESH_TOKEN] == "renewed-refresh-token"
+    client.close.assert_called_once_with()
+
+
+async def test_nothing_is_written_to_the_memory_after_a_reload_took_over(
+    hass, setup, freezer
+):
+    entry, client, release, update = await _start_a_blocked_update(
+        hass, setup, freezer
+    )
+    old = entry.runtime_data
+    reload = hass.async_create_task(hass.config_entries.async_reload(entry.entry_id))
+    await _a_moment(hass)
+    assert not reload.done()
+    release.set()
+    await reload
+    await update
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data is not old
+    memory = hass.data[DOMAIN]["memory"][entry.entry_id]
+    snapshot = dict(memory)
+    # The old coordinator is finished: it writes nothing more, now or later.
+    assert not old._update_lock.locked()
+    await old.async_wait_idle()
+    freezer.tick(timedelta(minutes=30))
+    await hass.async_block_till_done()
+    assert {k: v for k, v in memory.items() if k != "data"} == {
+        k: v for k, v in snapshot.items() if k != "data"
+    }
+    assert entry.state is ConfigEntryState.LOADED
+
+
 @pytest.mark.parametrize(
     "error", [MfpUnavailable("down"), MfpBadReply("odd"), MfpRejected("refused")]
 )
@@ -1563,6 +1728,111 @@ async def test_an_update_within_a_minute_falls_back_on_what_a_reload_kept(
     assert coordinator.data is kept
 
 
+async def _fail_everything_for_a_long_time(hass, setup, freezer):
+    """Succeed once, then 13 hours of outage and a failed round."""
+    client = _client()
+    entry = await setup(client)
+    freezer.tick(timedelta(hours=13))
+    for name in SOURCES:
+        getattr(client, name).side_effect = MfpUnavailable("down")
+    await _refresh(hass, entry, spaced=False)
+    coordinator = entry.runtime_data
+    assert coordinator.last_update_success is False
+    assert _state(hass, "calories").state == "unavailable"
+    assert _state(hass, "calorie_goal").state == "unavailable"
+    client.reset_mock()
+    return client, entry
+
+
+async def test_old_data_is_not_current_again_within_the_minute_of_a_failed_round(
+    hass, setup, freezer
+):
+    assert await async_setup_component(hass, "homeassistant", {})
+    client, entry = await _fail_everything_for_a_long_time(hass, setup, freezer)
+    coordinator = entry.runtime_data
+    # The day's data that setup produced is still in memory.
+    assert hass.data[DOMAIN]["memory"][entry.entry_id]["data"] is not None
+    # What the sensors had is not what the failed round showed.
+    for _ in range(2):
+        freezer.tick(timedelta(seconds=20))
+        await _refresh(hass, entry, spaced=False)
+        assert _asked(client) == []
+        assert coordinator.last_update_success is False
+        assert _state(hass, "calories").state == "unavailable"
+
+    entity_id = _state(hass, "calories").entity_id
+    await hass.services.async_call(
+        "homeassistant", "update_entity", {"entity_id": entity_id}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert _asked(client) == []
+    assert coordinator.last_update_success is False
+    assert _state(hass, "calories").state == "unavailable"
+
+
+async def test_a_reload_within_a_minute_of_a_failed_round_does_not_bring_old_data_back(
+    hass, setup, freezer
+):
+    client, entry = await _fail_everything_for_a_long_time(hass, setup, freezer)
+    freezer.tick(timedelta(seconds=30))
+    await _reload(hass, entry)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert _asked(client) == []
+    assert _state(hass, "calories") is None or (
+        _state(hass, "calories").state == "unavailable"
+    )
+
+
+async def test_a_reload_within_a_minute_of_a_good_round_still_brings_the_day_back(
+    hass, setup, freezer
+):
+    client = _client()
+    entry = await setup(client)
+    freezer.tick(timedelta(minutes=15))
+    await _refresh(hass, entry, spaced=False)
+    client.reset_mock()
+    freezer.tick(timedelta(seconds=30))
+    await _reload(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert _asked(client) == []
+    assert _state(hass, "calories").state == "300.0"
+
+
+async def test_an_update_within_a_minute_after_a_good_round_returns_what_is_held(
+    hass, setup, freezer
+):
+    client = _client()
+    entry = await setup(client)
+    freezer.tick(timedelta(minutes=15))
+    await _refresh(hass, entry, spaced=False)
+    held = entry.runtime_data.data
+    client.reset_mock()
+    freezer.tick(timedelta(seconds=30))
+    await _refresh(hass, entry, spaced=False)
+    assert _asked(client) == []
+    assert entry.runtime_data.data is held
+    assert entry.runtime_data.last_update_success is True
+
+
+async def test_a_clock_set_back_does_not_freeze_updates(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client)
+    client.reset_mock()
+
+    freezer.move_to(dt_util.parse_datetime(START) - timedelta(minutes=10))
+    await _refresh(hass, entry, spaced=False)
+    assert _asked(client) == ["diary", "water_ml"]
+
+    # The Refresh button's path too.
+    freezer.move_to(dt_util.parse_datetime(START) - timedelta(minutes=30))
+    client.reset_mock()
+    await entry.runtime_data.async_manual_refresh()
+    await hass.async_block_till_done()
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+
 async def test_the_first_update_of_a_new_day_asks_within_the_minute(
     hass, setup, freezer
 ):
@@ -1674,13 +1944,12 @@ async def _reject(hass, setup, freezer, failing):
     return client, entry
 
 
-@pytest.mark.parametrize("failing", ["diary", "goals"])
 async def test_nothing_is_asked_after_a_refusal_whatever_updates(
-    hass, setup, freezer, failing
+    hass, setup, freezer
 ):
-    client, entry = await _reject(hass, setup, freezer, failing)
+    client, entry = await _reject(hass, setup, freezer, "diary")
     coordinator = entry.runtime_data
-    getattr(client, failing).side_effect = None
+    client.diary.side_effect = None
 
     for minutes in (1, 15, 120):
         freezer.tick(timedelta(minutes=minutes))
