@@ -324,7 +324,7 @@ test("the training section needs no exercise entity", () => {
       },
     }),
   );
-  assert.match(text(card), /1 workouts · 120 kcal · 20 min/);
+  assert.match(text(card), /1 workout · 120 kcal · 20 min/);
   assert.match(text(card), /Example run/);
 });
 

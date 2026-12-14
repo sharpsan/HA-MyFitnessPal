@@ -197,6 +197,8 @@ Earlier versions asked for `nutrition_entity` and `exercise_entity`. They are no
 
 The card shows a short message instead of the day while it waits for data, when the integration is not set up or no account is loaded, when several accounts are set up and none is chosen, and when the integration holds no data. If the diary or the exercise data is unknown, that section says so instead of showing an empty list. When the feed cannot be reached, the card tries again every 30 seconds; that never asks MyFitnessPal for anything.
 
+When the data is old or missing, for example during a wait after a failed update, the card adds one line above the day saying so; there is no line when everything is up to date.
+
 The card takes its text sizes, text colors, dividers, background and corner radius from your Home Assistant theme. The colors of the progress bars are the card's own; change them in a theme or with card-mod by setting these custom properties:
 
 | Property | Default | Used for |

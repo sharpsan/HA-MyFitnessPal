@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:card": "node --test tests/card/probe.mjs tests/card/rig.test.mjs tests/card/feed.test.mjs tests/card/update.test.mjs"
+    "test:card": "node --test tests/card/probe.mjs tests/card/rig.test.mjs tests/card/feed.test.mjs tests/card/update.test.mjs tests/card/wording.test.mjs"
   },
   "devDependencies": {
     "jsdom": "31.3.0"

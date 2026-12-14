@@ -1,4 +1,4 @@
-// Probes that pin down what the card renders today, bugs included.
+// Probes of what the card renders for a few basic days.
 // Run: node --test tests/card/probe.mjs
 // The card runs in a real DOM (see rig.mjs). All data is invented.
 import assert from "node:assert/strict";
@@ -67,13 +67,6 @@ test("a render keeps the existing shadow DOM, and the meal header says whether i
   unmount(card);
 });
 
-test("known defect: Swedish 'Evening snacks' label is not Swedish; water is always mL", () => {
-  const entries = [{ id: "a", meal: "Evening Snacks", food: "Example", nutrients: { energy: 100 } }];
-  const out = render(dayMessage({ meals: mealsOf(entries), water_ml: 500 }), { language: "sv" });
-  assert.match(out, /Eveningsnacks/);
-  assert.match(out, /500 mL/);
-});
-
 test("sound: diary text is escaped on its way into the markup", () => {
   const evil = `<img src=x onerror=alert(1)>"'`;
   const entries = [
@@ -91,22 +84,4 @@ test("sound: diary text is escaped on its way into the markup", () => {
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
   assert.doesNotMatch(html, /<img src=x/);
   unmount(card);
-});
-
-// More known defects ----------------------------------------------------------
-
-test("a meal whose foods have no calories is headed '0 kcal'", () => {
-  const entries = [{ id: "a", meal: "Lunch", food: "Example", nutrients: {} }];
-  assert.match(render(dayMessage({ meals: mealsOf(entries) })), /Lunch 0 kcal/);
-});
-
-test("singular counts and a rounded-to-zero overshoot read wrongly", () => {
-  const message = dayMessage({
-    totals: { energy: 2000.3 },
-    remaining: { energy: -0.3 },
-    exercise: withExercise([{ id: "e", name: "Example", type: "cardio", calories: 10 }]),
-  });
-  const out = render(message);
-  assert.match(out, /0 over/);
-  assert.match(out, /1 workouts/);
 });

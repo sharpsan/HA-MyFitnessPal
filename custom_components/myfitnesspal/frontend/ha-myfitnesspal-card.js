@@ -13,7 +13,8 @@ const I18N = {
     fiber: "Fiber",
     sugar: "Socker",
     nutritionDetails: "Näringsdetaljer",
-    nutrientValues: "värden",
+    nutrientValueOne: "värde",
+    nutrientValueMany: "värden",
     saturatedFat: "Mättat fett",
     polyunsaturatedFat: "Fleromättat fett",
     monounsaturatedFat: "Enkelomättat fett",
@@ -34,7 +35,7 @@ const I18N = {
     lunch: "Lunch",
     snacks: "Mellanmål",
     dinner: "Middag",
-    eveningSnacks: "Eveningsnacks",
+    eveningSnacks: "Kvällssnacks",
     supplements: "Kosttillskott",
     workout: "Träning",
     strength: "Styrketräning",
@@ -48,7 +49,8 @@ const I18N = {
     avgHeartRate: "Medelpuls",
     maxHeartRate: "Maxpuls",
     details: "Detaljer",
-    pass: "pass",
+    workoutCountOne: "pass",
+    workoutCountMany: "pass",
     loading: "Laddar…",
     notSetUp: "MyFitnessPal är inte konfigurerat i Home Assistant.",
     noAccount: "Inget MyFitnessPal-konto är laddat.",
@@ -57,6 +59,18 @@ const I18N = {
     feedError: "Kunde inte hämta data från integrationen.",
     diaryUnavailable: "Dagboken är inte tillgänglig just nu.",
     trainingUnavailable: "Träningen är inte tillgänglig just nu.",
+    kindDiary: "dagbok",
+    kindGoals: "mål",
+    kindWater: "vatten",
+    kindDiaryThe: "dagboken",
+    kindGoalsThe: "målen",
+    kindWaterThe: "vattnet",
+    listAnd: "och",
+    listThe: "",
+    noticeWaiting: "Frågar inte MyFitnessPal förrän {time}.",
+    noticeStale: "Visar {kinds} från {time}.",
+    noticeStaleNoTime: "Visar tidigare värden för {kinds}.",
+    noticeMissing: "Inga uppgifter om {kinds} från MyFitnessPal just nu.",
   },
   en: {
     caloriesTitle: "Calories",
@@ -69,7 +83,8 @@ const I18N = {
     fiber: "Fiber",
     sugar: "Sugar",
     nutritionDetails: "Nutrition details",
-    nutrientValues: "values",
+    nutrientValueOne: "value",
+    nutrientValueMany: "values",
     saturatedFat: "Saturated fat",
     polyunsaturatedFat: "Polyunsaturated fat",
     monounsaturatedFat: "Monounsaturated fat",
@@ -104,7 +119,8 @@ const I18N = {
     avgHeartRate: "Average HR",
     maxHeartRate: "Max HR",
     details: "Details",
-    pass: "workouts",
+    workoutCountOne: "workout",
+    workoutCountMany: "workouts",
     loading: "Loading…",
     notSetUp: "MyFitnessPal is not set up in Home Assistant.",
     noAccount: "No MyFitnessPal account is loaded.",
@@ -113,6 +129,18 @@ const I18N = {
     feedError: "Could not get data from the integration.",
     diaryUnavailable: "The diary is not available right now.",
     trainingUnavailable: "Exercise is not available right now.",
+    kindDiary: "diary",
+    kindGoals: "goals",
+    kindWater: "water",
+    kindDiaryThe: "diary",
+    kindGoalsThe: "goals",
+    kindWaterThe: "water",
+    listAnd: "and",
+    listThe: "the ",
+    noticeWaiting: "Not asking MyFitnessPal until {time}.",
+    noticeStale: "Showing {kinds} from {time}.",
+    noticeStaleNoTime: "Showing earlier values for {kinds}.",
+    noticeMissing: "No {kinds} from MyFitnessPal right now.",
   },
 };
 
@@ -163,7 +191,9 @@ class HAMyFitnessPalCard extends HTMLElement {
 
     const changed =
       previous?.locale?.language !== hass?.locale?.language ||
-      previous?.config?.unit_system?.mass !== hass?.config?.unit_system?.mass;
+      previous?.config?.unit_system?.mass !== hass?.config?.unit_system?.mass ||
+      previous?.config?.unit_system?.volume !== hass?.config?.unit_system?.volume ||
+      previous?.config?.time_zone !== hass?.config?.time_zone;
 
     this._sync();
     if (changed) this._render();
@@ -399,7 +429,7 @@ class HAMyFitnessPalCard extends HTMLElement {
   }
 
   _normalizeMeal(value) {
-    return String(value || "Other")
+    return value
       .trim()
       .toLowerCase()
       .normalize("NFD")
@@ -410,7 +440,10 @@ class HAMyFitnessPalCard extends HTMLElement {
 
   _mealInfo(raw) {
     const t = this._t();
-    const normalized = this._normalizeMeal(raw);
+    // A missing, blank or non-text name, or the word for "other" itself, all
+    // go to one group.
+    const named = typeof raw === "string" && raw.trim() !== "";
+    const normalized = named ? this._normalizeMeal(raw) : "";
     const defs = [
       { id: "breakfast", rank: 0, label: t.breakfast, aliases: ["breakfast", "frukost"] },
       { id: "lunch", rank: 1, label: t.lunch, aliases: ["lunch"] },
@@ -438,9 +471,11 @@ class HAMyFitnessPalCard extends HTMLElement {
     ];
 
     const match = defs.find((item) => item.aliases.includes(normalized));
-    return match
-      ? { key: match.id, rank: match.rank, label: match.label }
-      : { key: `other:${normalized}`, rank: 100, label: raw || t.other };
+    if (match) return { key: match.id, rank: match.rank, label: match.label };
+    if (!named || normalized === "other" || normalized === "ovrigt") {
+      return { key: "other", rank: 100, label: t.other };
+    }
+    return { key: `other:${normalized}`, rank: 100, label: raw };
   }
 
   _groupMeals(entries) {
@@ -452,9 +487,9 @@ class HAMyFitnessPalCard extends HTMLElement {
       grouped.get(info.key).items.push(item);
     }
 
-    return [...grouped.values()].sort(
-      (a, b) => a.info.rank - b.info.rank || a.info.label.localeCompare(b.info.label, this._locale())
-    );
+    // The sort is stable, so groups of the same rank stay in the order the
+    // feed first named them.
+    return [...grouped.values()].sort((a, b) => a.info.rank - b.info.rank);
   }
 
   _portion(item) {
@@ -488,15 +523,93 @@ class HAMyFitnessPalCard extends HTMLElement {
     return `${this._formatNumber(value, 1)} kg`;
   }
 
+  // A time of day for a moment. One with an offset or Z is converted to Home
+  // Assistant's time zone (the browser's if that is missing or not a zone).
+  // One without is a wall-clock time and is shown as written.
   _time(value) {
-    if (!value) return null;
+    if (value === null || value === undefined || value === "") return null;
+    const options = { hour: "2-digit", minute: "2-digit" };
+
+    if (typeof value === "string") {
+      const clock = /[T ](\d{2}):(\d{2})(?::\d{2}(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?\s*$/i.exec(value.trim());
+      if (clock && clock[3] === undefined) {
+        const hours = Number(clock[1]);
+        const minutes = Number(clock[2]);
+        if (hours > 23 || minutes > 59) return null;
+        return new Date(Date.UTC(1970, 0, 1, hours, minutes)).toLocaleTimeString(this._locale(), {
+          ...options,
+          timeZone: "UTC",
+        });
+      }
+    }
+
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return null;
 
-    return date.toLocaleTimeString(this._locale(), {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const timeZone = this._hass?.config?.time_zone;
+    if (typeof timeZone === "string" && timeZone) {
+      try {
+        return date.toLocaleTimeString(this._locale(), { ...options, timeZone });
+      } catch {
+        // Not a time zone the browser knows: use its own.
+      }
+    }
+    return date.toLocaleTimeString(this._locale(), options);
+  }
+
+  _usesFluidOunces() {
+    return String(this._hass?.config?.unit_system?.volume || "").toLowerCase() === "gal";
+  }
+
+  _water(milliliters) {
+    const value = this._number(milliliters);
+    if (!Number.isFinite(value)) return "–";
+    if (this._usesFluidOunces()) return `${this._formatNumber(value / 29.5735)} fl oz`;
+    return `${this._formatNumber(value)} mL`;
+  }
+
+  _count(number, one, many) {
+    return `${this._formatNumber(number)} ${number === 1 ? one : many}`;
+  }
+
+  // The notice about data that is old or missing, or "" when all is well.
+  _renderNotice() {
+    const message = this._message;
+    const t = this._t();
+    const sources = message?.sources && typeof message.sources === "object" ? message.sources : {};
+    const kinds = [
+      ["diary", t.kindDiary, t.kindDiaryThe],
+      ["goals", t.kindGoals, t.kindGoalsThe],
+      ["water", t.kindWater, t.kindWaterThe],
+    ];
+    const join = (names) =>
+      names.length < 2
+        ? names.join("")
+        : `${names.slice(0, -1).join(", ")} ${t.listAnd} ${names[names.length - 1]}`;
+    const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, name) => values[name]);
+    const parts = [];
+
+    const waiting = this._time(message?.waiting_until);
+    if (waiting) parts.push(fill(t.noticeWaiting, { time: waiting }));
+
+    const stale = kinds.filter(([name]) => sources[name]?.stale === true);
+    if (stale.length) {
+      const moments = stale
+        .map(([name]) => sources[name].updated)
+        .filter((value) => typeof value === "string" && !Number.isNaN(new Date(value).getTime()))
+        .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+      const time = moments.length ? this._time(moments[0]) : null;
+      const names = t.listThe + join(stale.map(([, , definite]) => definite));
+      parts.push(fill(time ? t.noticeStale : t.noticeStaleNoTime, { kinds: names, time }));
+    }
+
+    const missing = kinds.filter(([name]) => sources[name]?.ok === false && sources[name]?.stale !== true);
+    if (missing.length) {
+      parts.push(fill(t.noticeMissing, { kinds: join(missing.map(([, bare]) => bare)) }));
+    }
+
+    if (!parts.length) return "";
+    return `<div class="notice" role="status" data-key="notice">${this._escape(parts.join(" "))}</div>`;
   }
 
   _renderCalories(nutritionEntity) {
@@ -515,8 +628,11 @@ class HAMyFitnessPalCard extends HTMLElement {
 
     const valueText = Number.isFinite(value) ? `${this._formatNumber(value)} kcal` : "–";
     const goalText = Number.isFinite(goal) ? this._formatNumber(goal) : "–";
-    const remainingText = Number.isFinite(left) ? this._formatNumber(Math.abs(left)) : "–";
-    const remainingLabel = Number.isFinite(left) && left < 0 ? t.over : t.remaining;
+    // The label follows the number as shown: a difference that rounds to 0 is
+    // not "over".
+    const rounded = Number.isFinite(left) ? Math.sign(left) * Math.round(Math.abs(left)) : NaN;
+    const remainingText = Number.isFinite(rounded) ? this._formatNumber(Math.abs(rounded)) : "–";
+    const remainingLabel = rounded < 0 ? t.over : t.remaining;
 
     return `
       <ha-card class="mfp-card calories-card" data-key="calories">
@@ -582,7 +698,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     const sugar = this._number(totals.sugar);
     const sugarGoal = this._number(goals.sugar);
 
-    const waterText = Number.isFinite(water) ? `${this._formatNumber(water)} mL` : "–";
+    const waterText = this._water(water);
     const fiberText = Number.isFinite(fiber) ? `${this._formatNumber(fiber, 1)} g` : "–";
     const fiberGoalText = Number.isFinite(fiberGoal) ? ` / ${this._formatNumber(fiberGoal)} g` : "";
     const sugarText = Number.isFinite(sugar) ? `${this._formatNumber(sugar, 1)} g` : "–";
@@ -629,7 +745,7 @@ class HAMyFitnessPalCard extends HTMLElement {
       <ha-card class="mfp-card nutrition-details-card ${expanded ? "expanded" : ""}" data-key="nutrition-details">
         <button class="nutrition-details-toggle" type="button" data-action="toggle-nutrition-details" aria-expanded="${expanded}"${expanded ? ' aria-controls="mfp-nutrition-details-body"' : ""}>
           <span>${t.nutritionDetails}</span>
-          <span class="nutrition-details-summary">${rows.length} ${t.nutrientValues}<span class="chevron" aria-hidden="true">⌄</span></span>
+          <span class="nutrition-details-summary">${this._count(rows.length, t.nutrientValueOne, t.nutrientValueMany)}<span class="chevron" aria-hidden="true">⌄</span></span>
         </button>
         ${expanded ? `<div class="nutrition-details-body" id="mfp-nutrition-details-body">${rows.join("")}</div>` : ""}
       </ha-card>`;
@@ -647,10 +763,12 @@ class HAMyFitnessPalCard extends HTMLElement {
     const rows = groups.map((group) => {
       const key = group.info.key;
       const expanded = this._expandedMeals.has(key);
-      const mealKcal = group.items.reduce((sum, item) => {
-        const value = this._number(item?.nutrients?.energy);
-        return sum + (Number.isFinite(value) ? value : 0);
-      }, 0);
+      const energies = group.items
+        .map((item) => this._number(item?.nutrients?.energy))
+        .filter((value) => Number.isFinite(value));
+      const mealKcalText = energies.length
+        ? `${this._formatNumber(energies.reduce((sum, value) => sum + value, 0))} kcal`
+        : "–";
 
       const foods = group.items.map((item, index) => {
         const kcal = this._number(item?.nutrients?.energy);
@@ -674,7 +792,7 @@ class HAMyFitnessPalCard extends HTMLElement {
         <div class="expand-row ${expanded ? "expanded" : ""}" data-key="${this._escape(`meal:${key}`)}">
           <button class="expand-head meal-toggle" type="button" data-meal-key="${this._escape(key)}" aria-expanded="${expanded}"${expanded ? ` aria-controls="${this._bodyId("meal", key)}"` : ""}>
             <span>${this._escape(group.info.label)}</span>
-            <span class="summary-right">${this._formatNumber(mealKcal)} kcal <span class="chevron" aria-hidden="true">⌄</span></span>
+            <span class="summary-right">${mealKcalText} <span class="chevron" aria-hidden="true">⌄</span></span>
           </button>
           ${expanded ? `<div class="expand-body" id="${this._bodyId("meal", key)}">${foods}</div>` : ""}
         </div>`;
@@ -766,7 +884,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     const entries = Array.isArray(attrs.entries) ? attrs.entries : [];
     const kcal = this._number(attrs.exercise_calories);
     const minutes = this._number(attrs.exercise_duration_minutes);
-    const summary = [`${entries.length} ${t.pass}`];
+    const summary = [this._count(entries.length, t.workoutCountOne, t.workoutCountMany)];
     if (Number.isFinite(kcal)) summary.push(`${this._formatNumber(kcal)} kcal`);
     if (Number.isFinite(minutes) && minutes > 0) summary.push(`${this._formatNumber(minutes)} min`);
 
@@ -1214,6 +1332,12 @@ class HAMyFitnessPalCard extends HTMLElement {
         padding: 8px 0;
       }
 
+      .notice {
+        padding: 0 6px;
+        font-size: 13px;
+        color: var(--secondary-text-color);
+      }
+
       .config-error,
       .state-message {
         padding: 20px 22px;
@@ -1394,7 +1518,7 @@ class HAMyFitnessPalCard extends HTMLElement {
         ? this._renderTraining(exerciseEntity)
         : "";
 
-    this._paint(`<div class="stack" data-key="stack">${calories}${macros}${smallNutrients}${nutritionDetails}${diary}${training}</div>`);
+    this._paint(`<div class="stack" data-key="stack">${this._renderNotice()}${calories}${macros}${smallNutrients}${nutritionDetails}${diary}${training}</div>`);
   }
 
   // Puts the markup into the live shadow DOM by patching it, so nodes that
