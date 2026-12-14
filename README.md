@@ -38,6 +38,8 @@ The integration enables these sensors by default:
 - Fat
 - Fiber
 - Sugar
+- Calorie goal (the effective goal for today, with `base_goal`, `goal_adjustment`, `goal_source` and `date` as attributes)
+- Calories remaining (negative when over the goal)
 - Water
 - Nutrition diary
 - Exercise calories
@@ -54,6 +56,11 @@ The following secondary nutrient sensors are created but disabled by default. En
 - Sodium
 - Potassium
 - Added sugars
+- Carbohydrates goal and Carbohydrates remaining
+- Protein goal and Protein remaining
+- Fat goal and Fat remaining
+
+The goal and remaining sensors make the same numbers the nutrient sensors carry as attributes usable in dashboards, automations and history. A goal sensor is unavailable when the goals could not be read, and unknown when MyFitnessPal has no goal for that nutrient. A remaining sensor is also unavailable when the diary could not be read.
 
 These secondary sensors reuse the diary data already fetched by the coordinator and therefore add no extra MyFitnessPal API requests. If MyFitnessPal does not provide a particular nutrient for the foods logged that day, the corresponding sensor remains unknown rather than pretending the value is zero. A day with nothing logged yet reads as zero.
 

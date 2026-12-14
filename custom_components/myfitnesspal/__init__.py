@@ -6,7 +6,6 @@ from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_time_change
@@ -14,6 +13,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import MIDNIGHT_REFRESH_AT
 from .coordinator import MyFitnessPalCoordinator
+from .entity import MyFitnessPalConfigEntry
 
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 
@@ -37,7 +37,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(
+    hass: HomeAssistant, entry: MyFitnessPalConfigEntry
+) -> bool:
     """Set up MyFitnessPal from a config entry."""
     coordinator = MyFitnessPalCoordinator(hass, entry)
     try:
@@ -48,7 +50,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.runtime_data = coordinator
 
-    async def _options_changed(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    async def _options_changed(
+        hass: HomeAssistant, entry: MyFitnessPalConfigEntry
+    ) -> None:
         # No reload and no request: the new interval applies from the next
         # scheduled update.
         coordinator.apply_options()
@@ -75,7 +79,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(
+    hass: HomeAssistant, entry: MyFitnessPalConfigEntry
+) -> bool:
     """Unload a MyFitnessPal config entry."""
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False

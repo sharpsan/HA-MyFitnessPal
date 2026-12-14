@@ -11,12 +11,12 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import UnitOfEnergy, UnitOfMass, UnitOfTime, UnitOfVolume
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
 from .coordinator import MyFitnessPalCoordinator
+from .entity import MyFitnessPalConfigEntry, device_info
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -173,15 +173,86 @@ SECONDARY_SENSORS: tuple[MyFitnessPalSensorDescription, ...] = (
 SENSORS = PRIMARY_SENSORS + SECONDARY_SENSORS
 
 
+@dataclass(frozen=True, kw_only=True)
+class MyFitnessPalGoalSensorDescription(SensorEntityDescription):
+    """Describe a goal or remaining-amount sensor."""
+
+    nutrient_key: str
+    remaining: bool = False
+
+
+def _goal_descriptions(
+    goal_key: str,
+    remaining_key: str,
+    nutrient_key: str,
+    unit: str,
+    icon: str,
+    precision: int,
+    *,
+    enabled: bool,
+) -> tuple[MyFitnessPalGoalSensorDescription, MyFitnessPalGoalSensorDescription]:
+    common = {
+        "nutrient_key": nutrient_key,
+        "native_unit_of_measurement": unit,
+        "state_class": SensorStateClass.MEASUREMENT,
+        "suggested_display_precision": precision,
+        "entity_registry_enabled_default": enabled,
+    }
+    return (
+        MyFitnessPalGoalSensorDescription(
+            key=goal_key,
+            translation_key=goal_key,
+            icon=icon,
+            **common,
+        ),
+        MyFitnessPalGoalSensorDescription(
+            key=remaining_key,
+            translation_key=remaining_key,
+            icon="mdi:flag-checkered",
+            remaining=True,
+            **common,
+        ),
+    )
+
+
+# The effective goal and the amount left (negative when over) as entities of
+# their own. They read data the coordinator already has.
+GOAL_SENSORS: tuple[MyFitnessPalGoalSensorDescription, ...] = (
+    *_goal_descriptions(
+        "calorie_goal",
+        "calories_remaining",
+        "energy",
+        UnitOfEnergy.KILO_CALORIE,
+        "mdi:bullseye-arrow",
+        0,
+        enabled=True,
+    ),
+    *(
+        description
+        for nutrient in ("carbohydrates", "protein", "fat")
+        for description in _goal_descriptions(
+            f"{nutrient}_goal",
+            f"{nutrient}_remaining",
+            nutrient,
+            UnitOfMass.GRAMS,
+            "mdi:bullseye-arrow",
+            1,
+            enabled=False,
+        )
+    ),
+)
+
+
 async def async_setup_entry(
-    hass,
-    entry,
+    hass: HomeAssistant,
+    entry: MyFitnessPalConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up MyFitnessPal sensors."""
-    coordinator: MyFitnessPalCoordinator = entry.runtime_data
+    coordinator = entry.runtime_data
     async_add_entities(
         [MyFitnessPalNutrientSensor(coordinator, description) for description in SENSORS]
+        + [MyFitnessPalGoalSensor(coordinator, description) for description in GOAL_SENSORS]
         + [
             MyFitnessPalWaterSensor(coordinator),
             MyFitnessPalDiarySensor(coordinator),
@@ -199,11 +270,7 @@ class MyFitnessPalEntity(CoordinatorEntity[MyFitnessPalCoordinator], SensorEntit
 
     def __init__(self, coordinator: MyFitnessPalCoordinator) -> None:
         super().__init__(coordinator)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.domain_user_id)},
-            name="MyFitnessPal",
-            manufacturer="MyFitnessPal",
-        )
+        self._attr_device_info = device_info(coordinator)
 
 
 def _has_source(coordinator: MyFitnessPalCoordinator, name: str) -> bool:
@@ -258,6 +325,48 @@ class MyFitnessPalNutrientSensor(MyFitnessPalEntity):
             attrs["remaining"] = remaining
         if goal not in (None, 0) and self.native_value is not None:
             attrs["percent_of_goal"] = round((self.native_value / goal) * 100, 1)
+        return attrs
+
+
+class MyFitnessPalGoalSensor(MyFitnessPalEntity):
+    """Effective daily goal, or the amount remaining of it."""
+
+    entity_description: MyFitnessPalGoalSensorDescription
+
+    def __init__(
+        self,
+        coordinator: MyFitnessPalCoordinator,
+        description: MyFitnessPalGoalSensorDescription,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.domain_user_id}_{description.key}"
+
+    @property
+    def available(self) -> bool:
+        """Return False when what the value is read from has no value."""
+        if not super().available or not _has_source(self.coordinator, "goals"):
+            return False
+        if self.entity_description.remaining:
+            return _has_source(self.coordinator, "diary")
+        return True
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the goal or the remaining amount; None when there is no goal."""
+        data = self.coordinator.data
+        values = data.remaining if self.entity_description.remaining else data.goals
+        return values.get(self.entity_description.nutrient_key)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the date, and for the calorie goal how it was reached."""
+        data = self.coordinator.data
+        attrs: dict[str, Any] = {"date": data.date}
+        if self.entity_description.key == "calorie_goal":
+            attrs["base_goal"] = data.base_goals.get("energy")
+            attrs["goal_adjustment"] = data.goal_adjustment_state
+            attrs["goal_source"] = data.goal_source
         return attrs
 
 

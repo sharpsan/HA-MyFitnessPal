@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a diagnostics download: versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, dates or values, so it is safe to attach to a bug report.
+- Add Calorie goal and Calories remaining sensors (the remaining amount is negative when over the goal), and disabled-by-default goal and remaining sensors for carbohydrates, protein and fat. They read data already fetched and add no requests. The existing sensors and attributes are unchanged.
+- The MyFitnessPal device is now shown as a service rather than a hardware device.
 - Add options: minutes between updates (15, 30 or 60; 15 is the default and the fastest) and, on by default, hourly updates from 00:00 to 06:00 in Home Assistant's time zone, with the first daytime update at 06:00 or within one interval after it. Changing them does not reload the integration or make a request; they apply from the next scheduled update.
 - Request one update at 00:00:30 local time each day, so yesterday's totals stop showing as today's. It follows the usual waits.
 - Add a Refresh button that reads the diary, the water and the goals at once. It works once a minute at most and makes no request during a wait; it stays available when the last update failed.
