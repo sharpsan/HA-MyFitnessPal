@@ -69,7 +69,7 @@ test("the Swedish table has no English leftovers in what the card shows", () => 
   click(card, "[data-workout-key]");
   const out = text(card);
   assert.match(out, /Kvällssnacks/);
-  assert.doesNotMatch(out, /Evening|\breps\b|workout/i);
+  assert.doesNotMatch(out, /Evening|workout/i);
   assert.match(out, /Reps\/set/);
   assert.match(out, /Totalt reps/);
 });
