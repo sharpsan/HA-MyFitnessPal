@@ -251,6 +251,9 @@ class MyFitnessPalNutrientSensor(MyFitnessPalEntity):
             attrs["base_goal"] = base_goal
         if goal is not None:
             attrs["goal"] = goal
+            state = self.coordinator.data.goal_adjustment_state
+            if state is not None:
+                attrs["goal_adjustment"] = state
         if remaining is not None:
             attrs["remaining"] = remaining
         if goal not in (None, 0) and self.native_value is not None:
@@ -313,6 +316,7 @@ class MyFitnessPalDiarySensor(MyFitnessPalEntity):
             "goals": self.coordinator.data.goals,
             "goal_source": self.coordinator.data.goal_source,
             "goal_adjustment_calories": self.coordinator.data.goal_adjustment_calories,
+            "goal_adjustment": self.coordinator.data.goal_adjustment_state,
             "remaining": self.coordinator.data.remaining,
             "water_ml": self.coordinator.data.water_ml,
         }

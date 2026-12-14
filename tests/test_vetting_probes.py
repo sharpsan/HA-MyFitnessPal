@@ -88,20 +88,6 @@ def _state(hass, suffix):
     return hass.states.get(entity_id)
 
 
-# known defect: percentage and assign-value guesses in goal parsing ------------
-
-
-def test_percentage_guess():
-    assert coord._percentage_fraction(50) == 0.5
-    assert coord._percentage_fraction(1) == 1  # 1 % read as 100 %
-    assert coord._percentage_fraction(0.5) == 0.5  # 0.5 % read as 50 %
-
-
-def test_unrecognized_assign_value_counts_as_on():
-    assert coord._assigns_exercise_energy({"assign_exercise_energy": "anything"})
-    assert not coord._assigns_exercise_energy({})
-
-
 # known defect: diary attributes, recorder exclusions and goal handling --------
 
 _NUTRIENTS = (
@@ -163,24 +149,6 @@ def test_diary_sensors_exclude_nothing_from_the_recorder():
 
 
 # Found by the independent audit ----------------------------------------------
-
-
-def test_goal_settings_leak_into_goals_as_nutrients():
-    from datetime import date
-
-    raw = {
-        "default_goal": {
-            "energy": {"value": 2000, "unit": "calories"},
-            "assign_exercise_energy": True,
-            "exercise_protein_percentage": 20,
-        }
-    }
-    goals, _source, _config = coord._effective_goals(raw, date(2026, 1, 1))
-    assert goals == {
-        "energy": 2000.0,
-        "assign_exercise_energy": 1.0,
-        "exercise_protein_percentage": 20.0,
-    }
 
 
 async def test_polling_stops_after_an_auth_failure(hass, setup):

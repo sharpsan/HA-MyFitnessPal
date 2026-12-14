@@ -38,7 +38,11 @@ Used for:
 
 One goals request is made per coordinator update.
 
-HA-MyFitnessPal preserves both the selected unadjusted goal bundle (`base_goals`) and the exercise-adjusted daily values (`goals`). When MyFitnessPal is configured to assign exercise energy to the daily budget, real exercise calories and partner calorie-adjustment entries can change the effective daily goal. Macro targets are adjusted with MyFitnessPal's own exercise carbohydrate, fat and protein percentages rather than a hard-coded ratio.
+HA-MyFitnessPal preserves both the selected unadjusted goal bundle (`base_goals`) and the exercise-adjusted daily values (`goals`). When MyFitnessPal is configured to assign exercise energy to the daily budget, real exercise calories and partner calorie-adjustment entries can change the effective daily goal. Macro targets are adjusted with MyFitnessPal's own exercise carbohydrate, fat and protein percentages (whole percents: 1 means 1 %) rather than a hard-coded ratio. An adjusted goal is never below zero.
+
+A goal object holds nutrient goals and settings side by side. Only the nutrient goals reach `goals`, `base_goals` and `remaining`; the settings (`assign_exercise_energy`, the `exercise_*_percentage` fields, `meal_goals`) are used for the adjustment only. The `goal_adjustment` attribute reports `applied`, `off` or `unknown`; with an unknown setting, or unknown exercise energy for the day, the goals are published as the base goals.
+
+Energy values are read in calories or kilojoules (converted); any other unit is treated as unknown.
 
 ### Water intake
 
@@ -73,7 +77,7 @@ Home Assistant representation:
 - Exercise calories sensor, excluding partner calorie adjustments
 - Exercise duration sensor, summing only real entries that provide duration
 - Exercise diary sensor whose state is the number of real exercise entries and whose attributes contain normalized exercise entries plus separate calorie-adjustment metadata
-- `goal_adjustment_calories` metadata exposing the combined real-exercise/partner value used for effective-goal calculation
+- `goal_adjustment_calories` metadata exposing the combined real-exercise/partner value used for effective-goal calculation; it, and the exercise calories total, are unknown when a cardio entry or calorie adjustment has no usable energy (a strength entry with no energy counts as zero)
 
 Food and exercise succeed or fail together. If the diary read fails, the nutrition and exercise entities keep their last values from the same day for up to an hour and then become unavailable rather than reporting false zero values.
 

@@ -32,6 +32,7 @@ from .model import (
     _apply_exercise_energy_to_goals,
     _day_totals,
     _effective_goals,
+    _goal_adjustment_state,
     _normalize_entries,
     _normalize_exercise_diary,
     _nutrient_value,
@@ -94,6 +95,7 @@ class MyFitnessPalData:
     goal_source: str
     remaining: dict[str, float]
     goal_adjustment_calories: float | None
+    goal_adjustment_state: str | None
     water_ml: float | None
     exercise_entries: list[dict[str, Any]] | None
     calorie_adjustments: list[dict[str, Any]] | None
@@ -231,7 +233,13 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             if name in values:
                 try:
                     parsed[name] = self._parse(name, values[name], target_date)
-                except (AttributeError, KeyError, TypeError, ValueError):
+                except (
+                    ArithmeticError,
+                    AttributeError,
+                    LookupError,
+                    TypeError,
+                    ValueError,
+                ):
                     kind = "bad_reply"
             else:
                 kind = _error_kind(errors.get(name))
@@ -277,6 +285,16 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             goal_config,
             goal_adjustment_calories,
         )
+        goal_adjustment_state = (
+            _goal_adjustment_state(goal_config, goal_adjustment_calories)
+            if base_goals
+            else None
+        )
+
+        # A day with nothing logged is a real zero for every nutrient that has
+        # a goal, so the whole goal is remaining.
+        if diary and not diary["entries"]:
+            totals = {**{key: 0.0 for key in goals}, **totals}
 
         return MyFitnessPalData(
             date=target_date.isoformat(),
@@ -287,6 +305,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             goal_source=goal_source,
             remaining=_remaining_values(totals, goals),
             goal_adjustment_calories=goal_adjustment_calories,
+            goal_adjustment_state=goal_adjustment_state,
             water_ml=parsed.get("water"),
             exercise_entries=exercise_entries,
             calorie_adjustments=calorie_adjustments,

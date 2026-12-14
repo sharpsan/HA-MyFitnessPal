@@ -3,29 +3,96 @@
 from __future__ import annotations
 
 from datetime import date
+import math
 from numbers import Number
 from typing import Any
 
 _POUNDS_TO_KG = 0.45359237
 
 
+def _finite(value: Any) -> float | None:
+    """Return a real, finite number as a float; anything else is None."""
+    if isinstance(value, bool) or not isinstance(value, Number):
+        return None
+    try:
+        numeric = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return numeric if math.isfinite(numeric) else None
+
+
 def _nutrient_value(value: Any) -> float | None:
     """Convert an MFP nutrient value to a simple float."""
     if isinstance(value, dict):
         value = value.get("value")
-    if isinstance(value, Number):
-        return float(value)
+    return _finite(value)
+
+
+_KILOJOULES_PER_CALORIE = 4.184
+
+
+def _energy_value(value: Any) -> float | None:
+    """Convert an MFP energy value to calories, or None when it can't be.
+
+    A plain number, or a dict without a unit, is taken as calories. A unit of
+    calories is used as is, kilojoules are converted, and any other unit is
+    unknown rather than mislabeled.
+    """
+    unit: Any = None
+    if isinstance(value, dict):
+        unit = value.get("unit")
+        value = value.get("value")
+    numeric = _finite(value)
+    if numeric is None:
+        return None
+    if unit is None or unit == "":
+        return numeric
+    if not isinstance(unit, str):
+        return None
+    normalized = unit.strip().lower()
+    if normalized in {"", "calories"}:
+        return numeric
+    if normalized == "kilojoules":
+        return numeric / _KILOJOULES_PER_CALORIE
     return None
 
 
+# Goal-object fields that are settings, not nutrient goals.
+_GOAL_SETTING_KEYS = frozenset(
+    {
+        "meal_goals",
+        "assign_exercise_energy",
+        "day_of_week",
+        "group_id",
+        "default_group_id",
+        "valid_from",
+        "valid_to",
+        "updated_at",
+    }
+)
+
+
+def _is_goal_setting(key: str) -> bool:
+    return key in _GOAL_SETTING_KEYS or (
+        key.startswith("exercise_") and key.endswith("_percentage")
+    )
+
+
 def _normalize_nutrients(raw: dict[str, Any] | None) -> dict[str, float]:
-    """Keep only numeric nutrient values."""
+    """Keep only numeric nutrient values; energy is converted to calories."""
     out: dict[str, float] = {}
     for key, value in (raw or {}).items():
-        numeric = _nutrient_value(value)
+        numeric = _energy_value(value) if key == "energy" else _nutrient_value(value)
         if numeric is not None:
             out[key] = numeric
     return out
+
+
+def _normalize_goal_nutrients(raw: dict[str, Any]) -> dict[str, float]:
+    """Keep only the nutrient goals of a goal object, never its settings."""
+    return _normalize_nutrients(
+        {key: value for key, value in raw.items() if not _is_goal_setting(key)}
+    )
 
 
 def _effective_goals(
@@ -61,31 +128,53 @@ def _effective_goals(
             continue
         normalized = day.strip().lower()
         if normalized in {target_name, target_short}:
-            selected = {**default_goal, **daily}
+            # A field the day leaves out, or sends as null, comes from the default.
+            selected = {
+                **default_goal,
+                **{key: value for key, value in daily.items() if value is not None},
+            }
             source = "daily"
             break
 
-    return _normalize_nutrients(selected), source, selected
+    return _normalize_goal_nutrients(selected), source, selected
 
 
-def _assigns_exercise_energy(goal_config: dict[str, Any]) -> bool:
-    """Return whether MFP assigns exercise energy to the day's nutrition goals."""
+def _assigns_exercise_energy(goal_config: dict[str, Any]) -> bool | None:
+    """Return whether MFP assigns exercise energy to the day's goals.
+
+    True or False when the setting says so, None when it is unknown.
+    """
     value = goal_config.get("assign_exercise_energy")
     if isinstance(value, bool):
         return value
-    if isinstance(value, Number):
-        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if not normalized:
+            return None
+        return normalized != "off"
+    return None
 
-    normalized = str(value or "").strip().lower()
-    return normalized not in {"", "0", "false", "no", "none", "off", "disabled"}
+
+def _goal_adjustment_state(
+    goal_config: dict[str, Any], goal_adjustment_calories: float | None
+) -> str:
+    """Return "applied", "off" or "unknown" for the day's goal adjustment."""
+    assigns = _assigns_exercise_energy(goal_config)
+    if assigns is None:
+        return "unknown"
+    if not assigns:
+        return "off"
+    if goal_adjustment_calories is None:
+        return "unknown"
+    return "applied"
 
 
 def _percentage_fraction(value: Any) -> float | None:
-    """Normalize an MFP percentage field to a 0..1 fraction."""
-    percentage = _nutrient_value(value)
-    if percentage is None or percentage < 0:
+    """Turn a whole-percent MFP field (1 is 1 %) into a 0..1 fraction."""
+    percentage = _finite(value)
+    if percentage is None or percentage < 0 or percentage > 100:
         return None
-    return percentage / 100 if percentage > 1 else percentage
+    return percentage / 100
 
 
 def _apply_exercise_energy_to_goals(
@@ -93,17 +182,19 @@ def _apply_exercise_energy_to_goals(
     goal_config: dict[str, Any],
     goal_adjustment_calories: float | None,
 ) -> dict[str, float]:
-    """Apply MFP's exercise-energy allocation to calorie and macro goals."""
+    """Apply MFP's exercise-energy allocation to calorie and macro goals.
+
+    Goals stay as the base goals unless the adjustment state is "applied".
+    An adjusted goal is never below zero.
+    """
     goals = dict(base_goals)
-    if (
-        goal_adjustment_calories is None
-        or not _assigns_exercise_energy(goal_config)
-    ):
+    if _goal_adjustment_state(goal_config, goal_adjustment_calories) != "applied":
         return goals
+    assert goal_adjustment_calories is not None
 
     energy = goals.get("energy")
     if energy is not None:
-        goals["energy"] = energy + goal_adjustment_calories
+        goals["energy"] = max(0.0, energy + goal_adjustment_calories)
 
     macro_rules = {
         "carbohydrates": ("exercise_carbohydrates_percentage", 4.0),
@@ -115,9 +206,9 @@ def _apply_exercise_energy_to_goals(
         fraction = _percentage_fraction(goal_config.get(percentage_key))
         if base_value is None or fraction is None:
             continue
-        goals[nutrient] = (
-            base_value
-            + (goal_adjustment_calories * fraction / calories_per_gram)
+        goals[nutrient] = max(
+            0.0,
+            base_value + (goal_adjustment_calories * fraction / calories_per_gram),
         )
 
     return goals
@@ -159,13 +250,23 @@ def _normalize_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _sum_totals(entries: list[dict[str, Any]]) -> dict[str, float]:
-    """Aggregate numeric nutrition values for all diary entries."""
+    """Aggregate numeric nutrition values for all diary entries.
+
+    If an entry gives an energy value that can't be read (an unknown unit),
+    the day's energy total is unknown, not a sum that leaves it out.
+    """
     totals: dict[str, float] = {}
+    energy_unknown = False
     for entry in entries:
-        for key, value in _normalize_nutrients(
-            entry.get("nutritional_contents")
-        ).items():
+        contents = entry.get("nutritional_contents") or {}
+        if contents.get("energy") is not None and _energy_value(
+            contents["energy"]
+        ) is None:
+            energy_unknown = True
+        for key, value in _normalize_nutrients(contents).items():
             totals[key] = totals.get(key, 0.0) + value
+    if energy_unknown:
+        totals.pop("energy", None)
     return totals
 
 
@@ -249,7 +350,7 @@ def _normalize_exercise_entry(entry: dict[str, Any]) -> dict[str, Any]:
         "duration_minutes": round(float(duration_seconds) / 60, 2)
         if duration_seconds is not None
         else None,
-        "calories": _nutrient_value(entry.get("energy")),
+        "calories": _energy_value(entry.get("energy")),
         "start_time": entry.get("start_time"),
         "created_at": entry.get("created_at"),
         "avg_heart_rate": entry.get("avg_heart_rate"),
@@ -270,41 +371,80 @@ def _normalize_calorie_adjustment(entry: dict[str, Any]) -> dict[str, Any]:
         "id": entry.get("id"),
         "date": entry.get("date"),
         "name": exercise.get("description"),
-        "calories": _nutrient_value(entry.get("energy")),
+        "calories": _energy_value(entry.get("energy")),
         "created_at": entry.get("created_at"),
         "contents": contents if isinstance(contents, list) else [],
     }
 
 
+def _energy_is_unknown(raw: dict[str, Any], normalized: dict[str, Any]) -> bool:
+    """Return whether a real exercise entry's calories can't be known.
+
+    Strength entries come from MyFitnessPal without calories, so a strength
+    entry with no energy at all counts as zero. Any other entry without a
+    usable energy value, and any entry whose energy has an unreadable unit,
+    makes the day's exercise calories unknown.
+    """
+    if normalized["calories"] is not None:
+        return False
+    is_strength = str(normalized["type"] or "").strip().lower() == "strength"
+    energy = raw.get("energy")
+    if isinstance(energy, dict) and energy.get("value") is None:
+        energy = None
+    return not (is_strength and energy is None)
+
+
 def _normalize_exercise_diary(
     entries: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float, float, float]:
-    """Split real exercise from adjustments and calculate daily exercise totals."""
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    float | None,
+    float,
+    float | None,
+]:
+    """Split real exercise from adjustments and calculate daily exercise totals.
+
+    The exercise calories and the goal-adjustment figure are None when any
+    contributing entry has no usable energy.
+    """
     exercise_entries: list[dict[str, Any]] = []
     calorie_adjustments: list[dict[str, Any]] = []
+    exercise_unknown = False
+    adjustments_unknown = False
 
     for entry in entries:
         if _is_calorie_adjustment(entry):
-            calorie_adjustments.append(_normalize_calorie_adjustment(entry))
+            normalized = _normalize_calorie_adjustment(entry)
+            calorie_adjustments.append(normalized)
+            if normalized["calories"] is None:
+                adjustments_unknown = True
         else:
-            exercise_entries.append(_normalize_exercise_entry(entry))
+            normalized = _normalize_exercise_entry(entry)
+            exercise_entries.append(normalized)
+            if _energy_is_unknown(entry, normalized):
+                exercise_unknown = True
 
-    exercise_calories = sum(
-        entry.get("calories") or 0.0 for entry in exercise_entries
-    )
-    adjustment_calories = sum(
-        entry.get("calories") or 0.0 for entry in calorie_adjustments
-    )
-    goal_adjustment_calories = exercise_calories + adjustment_calories
     exercise_duration_minutes = sum(
         entry.get("duration_minutes") or 0.0 for entry in exercise_entries
     )
+    exercise_calories: float | None = None
+    goal_adjustment_calories: float | None = None
+    if not exercise_unknown:
+        exercise_calories = sum(
+            entry.get("calories") or 0.0 for entry in exercise_entries
+        )
+        if not adjustments_unknown:
+            goal_adjustment_calories = exercise_calories + sum(
+                entry.get("calories") or 0.0 for entry in calorie_adjustments
+            )
 
     return (
         exercise_entries,
         calorie_adjustments,
-        round(exercise_calories, 2),
+        round(exercise_calories, 2) if exercise_calories is not None else None,
         round(exercise_duration_minutes, 2),
-        round(goal_adjustment_calories, 2),
+        round(goal_adjustment_calories, 2)
+        if goal_adjustment_calories is not None
+        else None,
     )
-

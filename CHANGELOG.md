@@ -11,6 +11,13 @@
 - Close the HTTP clients when setup fails.
 - The sign-in form no longer reports an outage as wrong credentials: it says it cannot connect, and has its own message when MyFitnessPal is limiting sign-ins. The "signed in again" and "already set up" dialogs now have text, in English and Swedish.
 - A day with nothing logged now reads as zero with the full goal remaining, where it used to read unknown.
+- Breaking: the `goals`, `base_goals` and `remaining` attributes now hold nutrient goals only. MyFitnessPal's goal settings (`assign_exercise_energy`, the `exercise_*_percentage` fields, `meal_goals`) used to leak into them as if they were nutrients, and no longer do. They still drive the exercise adjustment.
+- Add a `goal_adjustment` attribute to the nutrient sensors and the Nutrition diary sensor: `applied` when exercise energy is added to the goals, `off` when MyFitnessPal's setting is off, and `unknown` when the setting can't be read or the day's exercise energy is unknown (the goals are then the base goals). It is left out when there are no goals.
+- Read the exercise percentages as whole percents (1 means 1 %, not 100 %). A percentage that is missing, not a number, negative or above 100 leaves that macro's goal unadjusted. `assign_exercise_energy` of "off" means off, any other text means on, and anything else is unknown.
+- An exercise entry with no calories (other than strength entries, which MyFitnessPal sends without them) makes the day's exercise calories and the goal adjustment unknown, where it used to count as zero.
+- An adjusted goal no longer goes below zero.
+- Read energy in kilojoules (converted to calories). Any other energy unit is treated as unknown instead of being shown as calories.
+- On a day with nothing logged, every nutrient that has a goal reads zero with the whole goal remaining, not only the nutrients that have a sensor.
 
 ## 0.4.0
 

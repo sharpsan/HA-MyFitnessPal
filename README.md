@@ -56,7 +56,9 @@ The following secondary nutrient sensors are created but disabled by default. En
 
 These secondary sensors reuse the diary data already fetched by the coordinator and therefore add no extra MyFitnessPal API requests. If MyFitnessPal does not provide a particular nutrient for the foods logged that day, the corresponding sensor remains unknown rather than pretending the value is zero. A day with nothing logged yet reads as zero.
 
-The **Nutrition diary** sensor exposes today's normalized food entries as attributes, including meal, food name, brand, servings, serving size and nutrients. It also exposes daily totals, unadjusted `base_goals`, effective `goals`, `remaining`, `goal_adjustment_calories` and `water_ml`.
+The **Nutrition diary** sensor exposes today's normalized food entries as attributes, including meal, food name, brand, servings, serving size and nutrients. It also exposes daily totals, unadjusted `base_goals`, effective `goals`, `remaining`, `goal_adjustment_calories`, `goal_adjustment` and `water_ml`.
+
+The goal attributes hold nutrient goals only. `goal_adjustment` says how the effective goals were reached: `applied` (MyFitnessPal's exercise-energy setting is on and the day's exercise energy is known), `off` (the setting is off, so the goals are the base goals) or `unknown` (the setting can't be read, or the exercise energy for the day is unknown; the goals are then the base goals). The nutrient sensors carry the same `goal_adjustment` attribute next to their goal attributes. It is left out when there are no goals.
 
 When MyFitnessPal is configured to add exercise energy back to the daily budget, the effective calorie target includes both real exercise calories and partner calorie-adjustment entries. Macro goals are adjusted with MyFitnessPal's `exercise_carbohydrates_percentage`, `exercise_fat_percentage` and `exercise_protein_percentage` settings rather than a hard-coded macro ratio. This means a negative Garmin Connect calorie adjustment can reduce the effective daily calorie and macro targets even when a real workout was also logged.
 

@@ -613,6 +613,179 @@ async def test_a_day_with_nothing_logged_reads_zero_with_the_goal_remaining(
     assert totals["added_sugars"] == 0
 
 
+async def test_an_empty_day_zeroes_every_nutrient_that_has_a_goal(hass, setup):
+    client = _client()
+    client.diary.return_value = ([], [])
+    client.goals.return_value = {
+        "default_goal": {
+            "energy": {"value": 2000, "unit": "calories"},
+            "vitamin_a": 900,
+            "iron": 18,
+            "assign_exercise_energy": "off",
+            "exercise_fat_percentage": 20,
+            "meal_goals": [],
+        }
+    }
+    entry = await setup(client)
+
+    data = entry.runtime_data.data
+    assert data.totals["vitamin_a"] == 0 and data.totals["iron"] == 0
+    assert data.remaining["vitamin_a"] == 900.0
+    assert data.remaining["iron"] == 18.0
+    assert set(data.remaining) == {"energy", "vitamin_a", "iron"}
+    assert data.totals["fiber"] == 0  # sensor nutrients are still zeroed
+
+
+# Goal adjustment ----------------------------------------------------------------
+
+_RUN = {
+    "id": "x1",
+    "exercise": {"description": "Example Run", "type": "cardio"},
+    "energy": {"value": 400, "unit": "calories"},
+}
+
+
+def _goals_client(assign, exercise, **extra):
+    client = _client()
+    client.diary.return_value = (client.diary.return_value[0], exercise)
+    goal = {
+        "energy": {"value": 2000, "unit": "calories"},
+        "protein": 100,
+        "exercise_protein_percentage": 50,
+        "meal_goals": [{"meal_index": 0, "energy": {"value": 500, "unit": "calories"}}],
+        **extra,
+    }
+    if assign is not None:
+        goal["assign_exercise_energy"] = assign
+    client.goals.return_value = {"default_goal": goal}
+    return client
+
+
+async def test_goals_are_adjusted_and_free_of_settings(hass, setup):
+    entry = await setup(_goals_client("on", [_RUN]))
+
+    calories = _state(hass, "calories")
+    assert calories.attributes["goal"] == 2400.0
+    assert calories.attributes["base_goal"] == 2000.0
+    assert calories.attributes["goal_adjustment"] == "applied"
+    assert _state(hass, "protein").attributes["goal"] == pytest.approx(100 + 400 * 0.5 / 4)
+
+    diary = _state(hass, "diary").attributes
+    assert diary["goal_adjustment"] == "applied"
+    for key in ("goals", "base_goals", "remaining"):
+        assert set(diary[key]) <= {"energy", "protein"}
+    assert set(entry.runtime_data.data.base_goals) == {"energy", "protein"}
+
+
+async def test_goals_are_the_base_goals_when_the_setting_is_off(hass, setup):
+    await setup(_goals_client("off", [_RUN]))
+
+    calories = _state(hass, "calories")
+    assert calories.attributes["goal"] == 2000.0
+    assert calories.attributes["goal_adjustment"] == "off"
+    assert _state(hass, "diary").attributes["goal_adjustment"] == "off"
+
+
+@pytest.mark.parametrize("assign", [None, "", 1])
+async def test_an_unknown_setting_publishes_base_goals_as_unknown(hass, setup, assign):
+    await setup(_goals_client(assign, [_RUN]))
+
+    calories = _state(hass, "calories")
+    assert calories.attributes["goal"] == 2000.0
+    assert calories.attributes["goal_adjustment"] == "unknown"
+    assert _state(hass, "diary").attributes["goal_adjustment"] == "unknown"
+
+
+async def test_unknown_exercise_energy_is_unknown_not_zero(hass, setup):
+    bare_run = {"id": "x2", "exercise": {"description": "Example Run", "type": "cardio"}}
+    await setup(_goals_client("on", [_RUN, bare_run]))
+
+    assert _state(hass, "calories").attributes["goal"] == 2000.0
+    assert _state(hass, "calories").attributes["goal_adjustment"] == "unknown"
+    assert _state(hass, "exercise_calories").state == "unknown"
+    exercise = _state(hass, "exercise_diary")
+    assert exercise.state == "2"
+    assert exercise.attributes["goal_adjustment_calories"] is None
+    assert exercise.attributes["exercise_calories"] is None
+
+
+async def test_an_off_setting_stays_off_when_exercise_energy_is_unknown(hass, setup):
+    bare_run = {"id": "x2", "exercise": {"description": "Example Run", "type": "cardio"}}
+    await setup(_goals_client("off", [bare_run]))
+
+    assert _state(hass, "calories").attributes["goal_adjustment"] == "off"
+
+
+async def test_a_kilojoule_goal_and_exercise_reply(hass, setup):
+    run = {**_RUN, "energy": {"value": 4184, "unit": "kilojoules"}}
+    client = _goals_client("on", [run])
+    client.goals.return_value["default_goal"]["energy"] = {
+        "value": 8368,
+        "unit": "kilojoules",
+    }
+    await setup(client)
+
+    calories = _state(hass, "calories")
+    assert calories.attributes["base_goal"] == pytest.approx(2000.0)
+    assert calories.attributes["goal"] == pytest.approx(3000.0)
+    assert _state(hass, "exercise_calories").state == "1000.0"
+
+
+async def test_an_unknown_energy_unit_is_unknown_never_mislabeled(hass, setup):
+    run = {**_RUN, "energy": {"value": 400, "unit": "joules"}}
+    client = _goals_client("on", [run])
+    client.diary.return_value = (
+        [{**client.diary.return_value[0][0],
+          "nutritional_contents": {"energy": {"value": 300, "unit": "joules"}}}],
+        [run],
+    )
+    await setup(client)
+
+    assert _state(hass, "calories").state == "unknown"
+    assert _state(hass, "exercise_calories").state == "unknown"
+    assert _state(hass, "calories").attributes["goal_adjustment"] == "unknown"
+
+
+async def test_a_daily_goal_overrides_the_default_for_that_weekday(hass, setup):
+    client = _goals_client("on", [_RUN])
+    # START is a Tuesday.
+    client.goals.return_value["daily_goals"] = [
+        {"day_of_week": "monday", "group_id": "g", "energy": {"value": 1, "unit": "calories"}},
+        {"day_of_week": "tuesday", "group_id": "g",
+         "energy": {"value": 1500, "unit": "calories"}, "assign_exercise_energy": "off"},
+    ]
+    entry = await setup(client)
+
+    assert entry.runtime_data.data.goal_source == "daily"
+    calories = _state(hass, "calories")
+    assert calories.attributes["base_goal"] == 1500.0
+    assert calories.attributes["goal"] == 1500.0
+    assert calories.attributes["goal_adjustment"] == "off"
+
+
+async def test_an_adjusted_goal_is_clamped_at_zero(hass, setup):
+    adjustment = {
+        "id": "adj",
+        "is_calorie_adjustment": True,
+        "exercise": {"description": "Example Sync"},
+        "energy": {"value": -2500, "unit": "calories"},
+    }
+    await setup(_goals_client("on", [adjustment]))
+
+    assert _state(hass, "calories").attributes["goal"] == 0.0
+    assert _state(hass, "protein").attributes["goal"] == 0.0
+
+
+async def test_no_goals_means_no_adjustment_state(hass, setup):
+    client = _client()
+    client.goals.side_effect = MfpBadReply("none")
+    entry = await setup(client)
+
+    assert entry.runtime_data.data.goal_adjustment_state is None
+    assert "goal_adjustment" not in _state(hass, "calories").attributes
+    assert _state(hass, "diary").attributes["goal_adjustment"] is None
+
+
 async def test_failed_diary_is_unavailable_not_zero(hass, setup):
     client = _client()
     client.diary.side_effect = MfpUnavailable("down")
