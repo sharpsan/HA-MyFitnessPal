@@ -1983,7 +1983,9 @@ async def test_asking_resumes_when_the_stored_token_changes(hass, setup, freezer
     freezer.tick(timedelta(minutes=1))
     await _refresh(hass, entry)
 
-    assert _asked(client) == ["diary", "water_ml"]
+    # The goals were wanted in the refused update and never asked there, so
+    # they are still wanted.
+    assert _asked(client) == ["diary", "goals", "water_ml"]
     assert entry.runtime_data.last_update_success is True
 
 
@@ -2481,6 +2483,21 @@ async def test_a_reload_keeps_the_good_values_for_their_hour(hass, setup, freeze
     assert _state(hass, "calories").state == "300.0"
 
 
+async def test_a_reload_just_as_an_update_falls_due_asks_once(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client)
+    client.reset_mock()
+
+    # The scheduled update is due at this very moment. Unloading stops it
+    # from starting, so only the new setup asks.
+    freezer.tick(timedelta(minutes=30))
+    await _reload(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert _asked(client) == ["diary", "water_ml"]
+    assert entry.runtime_data.last_update_success is True
+
+
 async def test_removing_the_entry_deletes_what_was_kept_and_adding_it_asks(
     hass, setup, freezer
 ):
@@ -2558,3 +2575,271 @@ async def test_a_retry_after_is_bounded_by_the_shared_wait(
     freezer.tick(timedelta(minutes=30))
     await _refresh(hass, entry)
     assert _asked(client) == []
+
+
+# Goals that were due but never asked ---------------------------------------------
+
+
+def _sign_in_failure():
+    err = MfpUnavailable("sign-in failed")
+    err.sign_in = True
+    return err
+
+
+def _stop_the_reads(client, kind):
+    """Make the diary read fail in a way that ends the update's reads."""
+    if kind == "sign_in":
+        client.diary.side_effect = _sign_in_failure()
+    elif kind == "not_signed_in":
+        client.signed_in = False
+        client.diary.side_effect = MfpUnavailable("down")
+    else:
+        client.diary.side_effect = MfpThrottled("slow down", None)
+
+
+def _let_the_reads_through(client):
+    client.signed_in = True
+    client.diary.side_effect = None
+
+
+STOPPERS = ["sign_in", "not_signed_in", "throttled"]
+
+
+@pytest.mark.parametrize("kind", STOPPERS)
+async def test_goals_never_asked_in_the_first_update_are_asked_in_the_next(
+    hass, setup, freezer, kind
+):
+    client = _client()
+    _stop_the_reads(client, kind)
+    entry = await setup(client)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert _asked(client) == ["diary"]
+    memory = hass.data[DOMAIN]["memory"][entry.entry_id]
+    assert memory["_goals_failed_at"] is None
+
+    _let_the_reads_through(client)
+    client.reset_mock()
+    freezer.tick(timedelta(minutes=30) if kind != "throttled" else timedelta(hours=2))
+    await _reload(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert entry.runtime_data.data.sources["goals"].ok is True
+
+
+@pytest.mark.parametrize("kind", STOPPERS)
+async def test_goals_that_fell_due_but_were_not_asked_stay_due(
+    hass, setup, freezer, kind
+):
+    client = _client()
+    entry = await setup(client)
+    coordinator = entry.runtime_data
+    freezer.tick(timedelta(hours=5, minutes=30))
+    await _refresh(hass, entry, spaced=False)
+
+    # The goals are six hours old now, and the diary ends the update.
+    freezer.tick(timedelta(minutes=30))
+    _stop_the_reads(client, kind)
+    client.reset_mock()
+    await _refresh(hass, entry)
+
+    assert _asked(client) == ["diary"]
+    assert coordinator._goals_failed_at is None
+    assert coordinator.data.sources["goals"].error == "skipped"
+
+    # No hour's wait: the next update that asks, asks the goals.
+    _let_the_reads_through(client)
+    client.reset_mock()
+    freezer.tick(timedelta(hours=2) if kind == "throttled" else OUTAGE_PAUSE)
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert coordinator.data.sources["goals"].ok is True
+
+
+@pytest.mark.parametrize("kind", STOPPERS)
+async def test_a_goals_request_that_was_skipped_is_kept_for_the_next_update(
+    hass, setup, freezer, kind
+):
+    client = _client()
+    entry = await setup(client)
+    freezer.tick(timedelta(minutes=2))
+    _stop_the_reads(client, kind)
+    client.reset_mock()
+    _want_goals(entry)
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary"]
+
+    _let_the_reads_through(client)
+    client.reset_mock()
+    freezer.tick(timedelta(hours=2) if kind == "throttled" else OUTAGE_PAUSE)
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+    # Honoured once: the request is gone now.
+    client.reset_mock()
+    freezer.tick(timedelta(minutes=2))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+
+
+# An unload that does not go through ---------------------------------------------
+
+
+async def test_a_failed_platform_unload_leaves_the_integration_working(
+    hass, setup, freezer
+):
+    client = _client()
+    entry = await setup(client)
+    coordinator = entry.runtime_data
+
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms",
+        return_value=False,
+    ):
+        assert await hass.config_entries.async_unload(entry.entry_id) is False
+    await hass.async_block_till_done()
+    client.close.assert_not_called()
+
+    client.reset_mock()
+    freezer.tick(timedelta(minutes=1))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _asked(client) == ["diary", "water_ml"]
+    assert coordinator.last_update_success is True
+    client.close.assert_not_called()
+
+    # Leave no timer running behind the test.
+    await coordinator.async_shutdown()
+
+
+async def test_nothing_is_asked_while_an_unload_is_under_way(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client)
+    coordinator = entry.runtime_data
+    memory = hass.data[DOMAIN]["memory"][entry.entry_id]
+    asked_at = coordinator._last_asked
+    snapshot = dict(memory)
+
+    await coordinator.async_wait_idle()
+    assert coordinator._closing is True
+    client.reset_mock()
+    freezer.tick(timedelta(minutes=1))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert client.method_calls == []
+    assert coordinator.last_update_success is False
+    assert coordinator._last_asked == asked_at
+    assert dict(memory) == snapshot
+
+    coordinator.resume()
+    freezer.tick(timedelta(minutes=1))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _asked(client) == ["diary", "water_ml"]
+    assert coordinator.last_update_success is True
+
+
+# A newer sign-in is not replaced or blamed by an old client -------------------------
+
+NEW_TOKEN = "example-new-token"
+
+
+def _sign_in_again(hass, entry):
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_REFRESH_TOKEN: NEW_TOKEN}
+    )
+
+
+async def test_an_old_client_gives_way_to_a_newer_sign_in(hass, setup, freezer):
+    old, new = _client(), _client()
+    new.refresh_token = NEW_TOKEN
+    factory = MagicMock(side_effect=[old, new])
+    entry = await setup(old, factory=factory)
+    old.refresh_token = "example-rotated-by-the-old-client"
+    old.reset_mock()
+    new.reset_mock()
+
+    _sign_in_again(hass, entry)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    assert factory.call_count == 2
+    assert factory.call_args_list[1].args == (NEW_TOKEN, USER)
+    old.close.assert_called_once_with()
+    assert _asked(old) == []
+    assert _asked(new) == ["diary", "water_ml"]
+    assert entry.data[CONF_REFRESH_TOKEN] == NEW_TOKEN
+
+
+async def test_a_token_renewed_by_an_update_does_not_replace_a_newer_sign_in(
+    hass, setup, freezer
+):
+    entry, client, release, update = await _start_a_blocked_update(
+        hass, setup, freezer
+    )
+    _sign_in_again(hass, entry)
+    release.set()
+    await update
+    await hass.async_block_till_done()
+
+    assert client.refresh_token == "renewed-refresh-token"
+    assert entry.data[CONF_REFRESH_TOKEN] == NEW_TOKEN
+
+
+async def test_a_refusal_blames_the_token_of_the_client_that_met_it(
+    hass, setup, freezer
+):
+    old, new = _client(), _client()
+    new.refresh_token = NEW_TOKEN
+    factory = MagicMock(side_effect=[old, new])
+    entry = await setup(old, factory=factory)
+    coordinator = entry.runtime_data
+    entered, release = threading.Event(), threading.Event()
+
+    def refused_late(_day):
+        entered.set()
+        assert release.wait(10)
+        raise MfpRejected("refused")
+
+    old.diary.side_effect = refused_late
+    freezer.tick(timedelta(minutes=15))
+    update = hass.async_create_task(coordinator.async_refresh())
+    assert await hass.async_add_executor_job(entered.wait, 10)
+    _sign_in_again(hass, entry)
+    release.set()
+    await update
+    await hass.async_block_till_done()
+
+    assert coordinator.last_update_success is False
+    assert coordinator._rejected_token == OLD_TOKEN
+    assert entry.data[CONF_REFRESH_TOKEN] == NEW_TOKEN
+
+    # The new sign-in is not the refused one: it is asked with.
+    new.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(new) == ["diary", "water_ml"]
+    assert coordinator.last_update_success is True
+
+
+# A refused sign-in is a failed round --------------------------------------------
+
+
+async def test_a_reload_within_a_minute_of_a_refused_sign_in_brings_no_old_day_back(
+    hass, setup, freezer
+):
+    client, entry = await _reject(hass, setup, freezer, "diary")
+    client.diary.side_effect = None
+    assert hass.data[DOMAIN]["memory"][entry.entry_id]["_last_round_ok"] is False
+
+    freezer.tick(timedelta(seconds=20))
+    await _reload(hass, entry)
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert _asked(client) == []
+    state = _state(hass, "calories")
+    assert state is None or state.state == "unavailable"

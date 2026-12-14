@@ -41,14 +41,24 @@ export { window, document };
 // that {code, message}; change it later with setReject(). `defer` holds each
 // subscribe promise until release() is called. The subscription is live from
 // the call on, as it is on a real server, so a late unsubscribe is needed.
-export function fakeConnection({ reject = null, defer = false } = {}) {
+// `calls` keeps every subscribe call with its callback (so a test can deliver
+// a late message) and, when deferred, its own resolve() and fail(error).
+// `throwOnSubscribe` makes subscribeMessage throw at once, as a connection
+// that is already closed can.
+export function fakeConnection({ reject = null, defer = false, throwOnSubscribe = null } = {}) {
   const live = new Set();
   const messages = [];
+  const calls = [];
   const waiting = [];
   let rejecting = reject;
+  let throwing = throwOnSubscribe;
   let unsubscribes = 0;
   return {
     messages,
+    calls,
+    setThrow(value) {
+      throwing = value;
+    },
     get subscriptions() {
       return live.size;
     },
@@ -63,6 +73,9 @@ export function fakeConnection({ reject = null, defer = false } = {}) {
     },
     subscribeMessage(callback, message) {
       messages.push(message);
+      const call = { callback, message };
+      calls.push(call);
+      if (throwing) throw throwing;
       if (rejecting) return Promise.reject(rejecting);
       const entry = { callback, message };
       live.add(entry);
@@ -70,7 +83,11 @@ export function fakeConnection({ reject = null, defer = false } = {}) {
         if (live.delete(entry)) unsubscribes += 1;
       };
       if (!defer) return Promise.resolve(unsubscribe);
-      return new Promise((resolve) => waiting.push(() => resolve(unsubscribe)));
+      return new Promise((resolve, fail) => {
+        call.resolve = () => resolve(unsubscribe);
+        call.fail = fail;
+        waiting.push(call.resolve);
+      });
     },
     release() {
       for (const resolve of waiting.splice(0)) resolve();

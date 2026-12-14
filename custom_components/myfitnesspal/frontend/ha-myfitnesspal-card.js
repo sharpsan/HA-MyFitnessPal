@@ -284,8 +284,9 @@ class HAMyFitnessPalCard extends HTMLElement {
       previous?.config?.unit_system?.volume !== hass?.config?.unit_system?.volume ||
       previous?.config?.time_zone !== hass?.config?.time_zone;
 
-    this._sync();
-    if (changed) this._render();
+    // A feed that moved has dropped what it showed: draw that at once.
+    const moved = this._sync();
+    if (changed || moved) this._render();
   }
 
   getCardSize() {
@@ -358,12 +359,12 @@ class HAMyFitnessPalCard extends HTMLElement {
     const connection = this._hass?.connection;
     if (!this.isConnected || !this._config || !connection) {
       this._stopFeed();
-      return;
+      return false;
     }
 
     const entryId = this._entryId();
     if (this._subKey && this._subKey.connection === connection && this._subKey.entryId === entryId) {
-      return;
+      return false;
     }
 
     const moved = this._subKey !== null;
@@ -374,6 +375,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     }
     this._subKey = { connection, entryId };
     this._subscribe();
+    return moved;
   }
 
   _stopFeed() {

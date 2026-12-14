@@ -185,6 +185,10 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         self._rejected_token: str | None = None
         self._water_wait_kind = "throttled"
         self._last_round_ok = True
+        self._closing = False
+        # The sign-in this coordinator's client works from. The entry's can
+        # move on without it, when the account is signed in again.
+        self._client_token = entry.data.get(CONF_REFRESH_TOKEN)
         self._update_lock = asyncio.Lock()
         # What a reload must not forget: when MyFitnessPal was last asked,
         # the goals on hand, a refused token and the last day read. Without
@@ -331,13 +335,19 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         return self._wait(key, shared, now) is not None
 
     async def async_wait_idle(self) -> None:
-        """Wait for an update that is under way to finish.
+        """Start no more updates and wait for one under way to finish.
 
         Called before unloading, so the update's renewed sign-in is saved and
         nothing it does lands after a new coordinator has taken over.
         """
+        # First, or an update that was just due could begin behind the wait.
+        self._closing = True
         async with self._update_lock:
             pass
+
+    def resume(self) -> None:
+        """Take updates again, after an unload that did not go through."""
+        self._closing = False
 
     def request_goals(self) -> None:
         """Read the goals again on the next update, however recent they are."""
@@ -377,7 +387,13 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
 
     def _save_token(self, refresh_token: str | None) -> None:
         """Store a rotated refresh token, whatever else happened."""
-        if refresh_token and refresh_token != self.entry.data.get(CONF_REFRESH_TOKEN):
+        stored = self.entry.data.get(CONF_REFRESH_TOKEN)
+        if stored != self._client_token:
+            # The account was signed in again since this client was made:
+            # that newer sign-in is not replaced by this one's.
+            return
+        if refresh_token and refresh_token != stored:
+            self._client_token = refresh_token
             new_data = {**self.entry.data, CONF_REFRESH_TOKEN: refresh_token}
             self.hass.config_entries.async_update_entry(self.entry, data=new_data)
 
@@ -398,10 +414,18 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
     async def _async_update_data(self) -> MyFitnessPalData:
         # One update at a time, whatever asked for it.
         async with self._update_lock:
+            if self._closing:
+                raise UpdateFailed("The integration is being unloaded")
             try:
                 data = await self._update()
                 self._memory["data"] = data
+                self._last_round_ok = True
                 return data
+            except Exception:
+                # What is held is from before this failure. An update that is
+                # cancelled part-way is not counted as one.
+                self._last_round_ok = False
+                raise
             finally:
                 for name in _REMEMBERED:
                     self._memory[name] = getattr(self, name)
@@ -466,19 +490,34 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
 
         values: dict[str, Any] = {}
         errors: dict[str, MfpError | None] = {}
+        goals_skipped = False
         if not paused:
             skip = set()
             if water_paused:
                 skip.add("water")
             if not goals_due:
                 skip.add("goals")
+            stored = self.entry.data.get(CONF_REFRESH_TOKEN)
+            if stored != self._client_token:
+                # The account was signed in again: work from that sign-in,
+                # not from the one this client was made with.
+                await self.hass.async_add_executor_job(self.close)
+                self._client_token = stored
+                await self._async_setup()
             self._last_asked = now
-            self._last_round_ok = False
+            goals_wanted = self._goals_wanted
             self._goals_wanted = False
             values, errors, refresh_token = await self.hass.async_add_executor_job(
                 self._read, target_date, frozenset(skip)
             )
             self._save_token(refresh_token)
+            # Goals that were due but never asked, because an earlier read
+            # ended the update: still due, and not a failed read.
+            goals_skipped = (
+                goals_due and "goals" not in values and errors.get("goals") is None
+            )
+            if goals_skipped:
+                self._goals_wanted = goals_wanted
         answered = set(values)
 
         # The diary and goals reads prove whether the sign-in still holds; a
@@ -489,7 +528,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             if isinstance(err, MfpRejected) and name != "water":
                 if name == "goals" and "diary" in values:
                     continue
-                self._rejected_token = self.entry.data.get(CONF_REFRESH_TOKEN)
+                self._rejected_token = self._client_token
                 raise ConfigEntryAuthFailed("MyFitnessPal refused the sign-in") from err
         for name, err in errors.items():
             if isinstance(err, MfpThrottled):
@@ -540,7 +579,12 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             # Still the failure from the last attempt, until the retry.
             goals_error = self._goals_fail_kind
         if "goals" not in sources:
-            if goals_error is not None and not paused and not goals_retry_wait:
+            if (
+                goals_error is not None
+                and not paused
+                and not goals_retry_wait
+                and not goals_skipped
+            ):
                 self._goals_failed_at = now
                 self._goals_fail_kind = goals_error
             kept_goals = (
@@ -640,7 +684,6 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         if diary and not diary["entries"]:
             totals = {**{key: 0.0 for key in goals}, **totals}
 
-        self._last_round_ok = True
         return MyFitnessPalData(
             date=target_date.isoformat(),
             totals=totals,
