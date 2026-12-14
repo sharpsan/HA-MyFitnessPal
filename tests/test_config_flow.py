@@ -258,6 +258,19 @@ async def test_reauth_success_updates_entry(hass: HomeAssistant):
     assert PASSWORD not in json.dumps(dict(entry.data))
 
 
+async def test_reauth_strips_the_username(hass: HomeAssistant):
+    entry = _existing_entry(hass)
+    result = await _start_reauth(hass, entry)
+    with patch(LOGIN, return_value=_session()) as sign_in:
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], _credentials(f"  {USERNAME} ")
+        )
+        await hass.async_block_till_done()
+
+    assert sign_in.call_args.args[1] == USERNAME
+    assert entry.data["username"] == USERNAME
+
+
 async def test_reauth_wrong_account_leaves_entry_unchanged(hass: HomeAssistant):
     entry = _existing_entry(hass)
     before = dict(entry.data)

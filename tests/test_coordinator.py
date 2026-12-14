@@ -1044,6 +1044,14 @@ async def test_failed_diary_without_a_kept_value_hides_calories(hass, setup):
     assert _state(hass, "water").state == "500.0"
 
 
+async def test_percent_of_goal_keeps_one_decimal(hass, setup):
+    client = _client()
+    client.goals.return_value = {"default_goal": {"energy": 900}}
+    await setup(client)
+
+    assert _state(hass, "calories").attributes["percent_of_goal"] == 33.3
+
+
 # Empty day ----------------------------------------------------------------------
 
 
