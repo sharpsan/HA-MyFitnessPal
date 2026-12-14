@@ -128,7 +128,7 @@ See [`examples/lovelace-ha-myfitnesspal-card.yaml`](examples/lovelace-ha-myfitne
 ### HACS
 
 1. Open **HACS → Integrations**.
-2. If HA-MyFitnessPal is not already available, open the HACS menu and add `https://github.com/Jocke1970/HA-MyFitnessPal` as a **Custom repository** with category **Integration**.
+2. If HA-MyFitnessPal is not already available, open the HACS menu and add `https://github.com/sharpsan/HA-MyFitnessPal` as a **Custom repository** with category **Integration**.
 3. Search for **HA-MyFitnessPal** and install it.
 4. Restart Home Assistant.
 5. Open **Settings → Devices & services → Add integration** and search for **MyFitnessPal**.
@@ -212,6 +212,10 @@ Current development version on `dev`: **0.4.0**
 Version 0.4.0 is the current stable release. It adds read-only exercise diary support, MyFitnessPal-compatible exercise-adjusted goals, the bundled first-party Lovelace card, event-loop-safe initialization of the MyFitnessPal HTTP clients, and refreshed English-first documentation with Swedish translation support.
 
 This integration uses an unofficial MyFitnessPal API, so upstream API changes may require future maintenance even after 0.4.0 is released.
+
+## Credits
+
+Based on [HA-MyFitnessPal](https://github.com/Jocke1970/HA-MyFitnessPal) by Joachim Eriksson, from its 0.4.0 release. This project is developed separately from it.
 
 ## License
 

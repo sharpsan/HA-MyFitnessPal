@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- This project now continues separately from the original HA-MyFitnessPal, starting from its 0.4.0 release. Documentation and issue links point to `sharpsan/HA-MyFitnessPal`; HACS users add that URL as the custom repository.
+
 ## 0.4.0
 
 - Promote the tested 0.4.0 beta line to stable.

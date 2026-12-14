@@ -2,17 +2,17 @@
   "domain": "myfitnesspal",
   "name": "MyFitnessPal",
   "codeowners": [
-    "@Jocke1970"
+    "@sharpsan"
   ],
   "config_flow": true,
   "dependencies": [
     "frontend",
     "http"
   ],
-  "documentation": "https://github.com/Jocke1970/HA-MyFitnessPal",
+  "documentation": "https://github.com/sharpsan/HA-MyFitnessPal",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/Jocke1970/HA-MyFitnessPal/issues",
+  "issue_tracker": "https://github.com/sharpsan/HA-MyFitnessPal/issues",
   "loggers": [
     "mfp_api"
   ],
