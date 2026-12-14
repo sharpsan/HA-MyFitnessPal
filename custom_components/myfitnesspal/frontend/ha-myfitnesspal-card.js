@@ -59,6 +59,7 @@ const I18N = {
     noAccount: "Inget MyFitnessPal-konto är laddat.",
     severalAccounts: "Fler än ett MyFitnessPal-konto är konfigurerat. Välj ett med entry_id i kortets konfiguration.",
     noData: "Ingen data från MyFitnessPal just nu.",
+    cardTooOld: "Kortet är äldre än integrationen. Ladda om sidan.",
     feedError: "Kunde inte hämta data från integrationen.",
     diaryUnavailable: "Dagboken är inte tillgänglig just nu.",
     trainingUnavailable: "Träningen är inte tillgänglig just nu.",
@@ -129,6 +130,7 @@ const I18N = {
     noAccount: "No MyFitnessPal account is loaded.",
     severalAccounts: "More than one MyFitnessPal account is set up. Choose one with entry_id in the card's configuration.",
     noData: "No data from MyFitnessPal right now.",
+    cardTooOld: "This card is older than the integration. Reload the page.",
     feedError: "Could not get data from the integration.",
     diaryUnavailable: "The diary is not available right now.",
     trainingUnavailable: "Exercise is not available right now.",
@@ -379,13 +381,26 @@ class HAMyFitnessPalCard extends HTMLElement {
     if (this._unsubscribe) {
       const unsubscribe = this._unsubscribe;
       this._unsubscribe = null;
-      try {
-        unsubscribe();
-      } catch {
-        // Nothing more to do: the connection is gone or already closed it.
-      }
+      this._release(unsubscribe);
     }
     this._subKey = null;
+  }
+
+  // Ends a subscription. A connection that is already gone may refuse, at
+  // once or later; there is nothing more to do about either.
+  _release(unsubscribe) {
+    try {
+      Promise.resolve(unsubscribe()).catch(() => {});
+    } catch {
+      // Already closed.
+    }
+  }
+
+  // A key for a row that has an id or only a place in the list. The two
+  // kinds are marked apart, so an id can never equal another row's place.
+  _rowKey(id, index) {
+    const known = (typeof id === "string" && id !== "") || (typeof id === "number" && Number.isFinite(id));
+    return known ? `id:${id}` : `at:${index}`;
   }
 
   _clearRetry() {
@@ -421,7 +436,7 @@ class HAMyFitnessPalCard extends HTMLElement {
       (unsubscribe) => {
         if (token !== this._token) {
           // The element moved on while this was pending: let go of it.
-          if (typeof unsubscribe === "function") unsubscribe();
+          if (typeof unsubscribe === "function") this._release(unsubscribe);
           return;
         }
         this._unsubscribe = typeof unsubscribe === "function" ? unsubscribe : null;
@@ -502,7 +517,13 @@ class HAMyFitnessPalCard extends HTMLElement {
   }
 
   _number(value) {
-    if (value === null || value === undefined || value === "") return NaN;
+    // Only a number, or text that is nothing but a number: anything else
+    // (blank text, true, a list) is missing, not zero.
+    if (typeof value === "string") {
+      if (!/^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i.test(value)) return NaN;
+    } else if (typeof value !== "number") {
+      return NaN;
+    }
     const number = Number(value);
     return Number.isFinite(number) ? number : NaN;
   }
@@ -915,7 +936,7 @@ class HAMyFitnessPalCard extends HTMLElement {
         const kcalText = Number.isFinite(kcal) ? `${this._formatNumber(kcal)} kcal` : "–";
 
         return `
-          <div class="food-item" data-key="${this._escape(`food:${item?.id || index}`)}">
+          <div class="food-item" data-key="${this._escape(`food:${this._rowKey(item?.id, index)}`)}">
             <div class="food-copy">
               <div class="food-name">${foodName}</div>
               ${meta ? `<div class="food-meta">${meta}</div>` : ""}
@@ -1025,12 +1046,12 @@ class HAMyFitnessPalCard extends HTMLElement {
     if (Number.isFinite(minutes) && minutes > 0) summary.push(`${this._formatNumber(minutes)} min`);
 
     const allExpanded = entries.length > 0 && entries.every((item, index) => {
-      const key = String(item?.id || index);
+      const key = this._rowKey(item?.id, index);
       return this._expandedWorkouts.has(key);
     });
 
     const rows = entries.map((item, index) => {
-      const key = String(item?.id || index);
+      const key = this._rowKey(item?.id, index);
       const expanded = this._expandedWorkouts.has(key);
       const type = String(item?.type || "").toLowerCase();
       const fallbackName = type === "strength" ? t.strength : t.workout;
@@ -1636,7 +1657,14 @@ class HAMyFitnessPalCard extends HTMLElement {
       state("state-message", t.loading);
       return;
     }
-    if (this._message.date === null || this._message.date === undefined) {
+    if (this._message.version !== 1) {
+      // A feed this card does not know: better to say so than to guess.
+      state("config-error", t.cardTooOld);
+      return;
+    }
+    // ok false is the integration saying its sensors are unavailable: what it
+    // still holds is from before, and the card does not show it as current.
+    if (this._message.ok === false || this._message.date === null || this._message.date === undefined) {
       state("state-message", t.noData);
       return;
     }
@@ -1834,7 +1862,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     const entries = Array.isArray(exerciseEntity?.attributes?.entries)
       ? exerciseEntity.attributes.entries
       : [];
-    const keys = entries.map((item, index) => String(item?.id || index));
+    const keys = entries.map((item, index) => this._rowKey(item?.id, index));
     const allExpanded = keys.length > 0 && keys.every((key) => this._expandedWorkouts.has(key));
 
     if (allExpanded) this._expandedWorkouts.clear();

@@ -78,7 +78,7 @@ test("sound: diary text is escaped on its way into the markup", () => {
   });
   const card = open(message, { entry_id: evil });
   card._expandedMeals = new Set([card._mealInfo(evil).key]);
-  card._expandedWorkouts = new Set([evil]);
+  card._expandedWorkouts = new Set([`id:${evil}`]);
   card._render();
   const html = card.shadowRoot.innerHTML;
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);

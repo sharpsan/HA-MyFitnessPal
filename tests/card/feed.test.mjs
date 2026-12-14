@@ -353,3 +353,82 @@ test("an error is cleared when a later subscription works", async () => {
   await settle();
   assert.equal(connection.attempts, 2);
 });
+
+test("a failed update is not shown as the current day", async () => {
+  const connection = fakeConnection();
+  const card = mount({}, fakeHass({ connection }));
+  await settle();
+  connection.push(dayMessage({ ok: false }));
+  assert.match(text(card), /No data from MyFitnessPal right now/);
+  assert.equal(q(card, "[data-meal-key]"), null);
+  connection.push(dayMessage());
+  assert.doesNotMatch(text(card), /No data from MyFitnessPal/);
+  unmount(card);
+});
+
+test("a feed version the card does not know is refused, not guessed at", async () => {
+  const connection = fakeConnection();
+  const card = mount({}, fakeHass({ connection }));
+  await settle();
+  connection.push(dayMessage({ version: 2 }));
+  assert.match(text(card), /older than the integration/);
+  assert.equal(q(card, "[data-meal-key]"), null);
+  unmount(card);
+});
+
+test("values that are not numbers are missing, not zero", async () => {
+  const connection = fakeConnection();
+  const card = mount({}, fakeHass({ connection }));
+  await settle();
+  connection.push(
+    dayMessage({
+      totals: { energy: " ", carbohydrates: false, fat: [], protein: "0x10" },
+      water_ml: true,
+    }),
+  );
+  const out = text(card);
+  assert.doesNotMatch(out, /\b0 kcal \//);
+  assert.doesNotMatch(out, /16 g|1 mL/);
+  assert.match(out, /Water –/);
+  unmount(card);
+});
+
+test("a workout without an id never shares its state with one whose id is its place", async () => {
+  const connection = fakeConnection();
+  const card = mount({}, fakeHass({ connection }));
+  await settle();
+  const workout = (extra) => ({ name: "Example", type: "cardio", duration_minutes: 10, calories: 50, ...extra });
+  connection.push(
+    dayMessage({
+      exercise: {
+        entries: [workout({ id: "1" }), workout({})],
+        calorie_adjustments: [],
+        calories: 100,
+        duration_minutes: 20,
+      },
+    }),
+  );
+  const buttons = qa(card, ".workout-toggle");
+  assert.equal(buttons.length, 2);
+  assert.notEqual(buttons[0].dataset.workoutKey, buttons[1].dataset.workoutKey);
+  buttons[0].click();
+  assert.equal(qa(card, '.workout-toggle[aria-expanded="true"]').length, 1);
+  const ids = qa(card, "[id]").map((node) => node.id);
+  assert.equal(new Set(ids).size, ids.length);
+  unmount(card);
+});
+
+test("an unsubscribe that fails later is not left unhandled", async () => {
+  const connection = fakeConnection();
+  const original = connection.subscribeMessage.bind(connection);
+  connection.subscribeMessage = (callback, message) =>
+    original(callback, message).then((unsubscribe) => () => {
+      unsubscribe();
+      return Promise.reject(new Error("closed"));
+    });
+  const card = mount({}, fakeHass({ connection }));
+  await settle();
+  unmount(card);
+  await settle();
+  assert.equal(connection.subscriptions, 0);
+});

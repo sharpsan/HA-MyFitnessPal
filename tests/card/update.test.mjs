@@ -58,7 +58,7 @@ test("a click on a meal header, a workout header, the details toggle and show al
   );
   expectKept(card, '[data-meal-key="lunch"]');
   expectKept(card, '[data-meal-key="lunch"]');
-  expectKept(card, '[data-workout-key="r1"]');
+  expectKept(card, '[data-workout-key="id:r1"]');
   expectKept(card, '[data-action="toggle-nutrition-details"]');
   expectKept(card, '[data-action="toggle-nutrition-details"]');
   expectKept(card, '[data-action="toggle-all-meals"]');
@@ -241,12 +241,12 @@ test("every expand button says whether it is expanded and points at its body", (
   }
 
   click(card, '[data-meal-key="lunch"]');
-  click(card, '[data-workout-key="r2"]');
+  click(card, '[data-workout-key="id:r2"]');
   click(card, ".nutrition-details-toggle");
 
   const ids = [];
   for (const button of buttons()) {
-    const open = ["lunch", "r2"].includes(button.dataset.mealKey ?? button.dataset.workoutKey) || button.matches(".nutrition-details-toggle");
+    const open = ["lunch", "id:r2"].includes(button.dataset.mealKey ?? button.dataset.workoutKey) || button.matches(".nutrition-details-toggle");
     assert.equal(button.getAttribute("aria-expanded"), String(open));
     if (!open) {
       assert.equal(button.hasAttribute("aria-controls"), false);
