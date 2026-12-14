@@ -1,5 +1,8 @@
-const HA_MFP_CARD_VERSION = "0.4.0";
-const HA_MFP_ICON_URL = new URL(`./icon.png?v=${HA_MFP_CARD_VERSION}`, import.meta.url).href;
+// The integration loads this file with its version in the address
+// (?v=<version>-<stamp>), which is the only place the version is written.
+const HA_MFP_CARD_STAMP = new URL(import.meta.url).searchParams.get("v") || "";
+const HA_MFP_CARD_VERSION = HA_MFP_CARD_STAMP.split("-")[0] || "dev";
+const HA_MFP_ICON_URL = new URL(`./icon.png?v=${encodeURIComponent(HA_MFP_CARD_STAMP)}`, import.meta.url).href;
 
 const I18N = {
   sv: {

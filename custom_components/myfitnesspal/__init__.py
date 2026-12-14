@@ -10,8 +10,9 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
-from .const import MIDNIGHT_REFRESH_AT
+from .const import DOMAIN, MIDNIGHT_REFRESH_AT
 from .coordinator import MyFitnessPalCoordinator
 from .entity import MyFitnessPalConfigEntry
 from .websocket import (
@@ -25,7 +26,23 @@ PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 
 _FRONTEND_URL = "/myfitnesspal_static"
 _FRONTEND_PATH = Path(__file__).parent / "frontend"
-_LOADER_URL = f"{_FRONTEND_URL}/ha-myfitnesspal-loader.js?v=0.4.0"
+_CARD_FILE = "ha-myfitnesspal-card.js"
+
+
+def card_url(version: str, stamp: int) -> str:
+    """Return the card's address.
+
+    It changes with the integration's version and with the file itself, so a
+    browser never keeps an old card after an update.
+    """
+    return f"{_FRONTEND_URL}/{_CARD_FILE}?v={version}-{stamp:x}"
+
+
+def _card_stamp() -> int:
+    try:
+        return int((_FRONTEND_PATH / _CARD_FILE).stat().st_mtime)
+    except OSError:
+        return 0
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -39,7 +56,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         ]
     )
-    add_extra_js_url(hass, _LOADER_URL)
+    # The version is written in one place, the manifest.
+    integration = await async_get_integration(hass, DOMAIN)
+    stamp = await hass.async_add_executor_job(_card_stamp)
+    add_extra_js_url(hass, card_url(str(integration.version), stamp))
     return True
 
 

@@ -23,8 +23,5 @@ jobs:
       - name: Validate release version wiring
         run: python scripts/check_release_version.py
 
-      - name: Check frontend loader syntax
-        run: node --check custom_components/myfitnesspal/frontend/ha-myfitnesspal-loader.js
-
       - name: Check frontend card syntax
         run: node --check custom_components/myfitnesspal/frontend/ha-myfitnesspal-card.js

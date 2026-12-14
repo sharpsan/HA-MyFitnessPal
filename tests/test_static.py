@@ -61,3 +61,12 @@ def test_entity_translations_match_strings():
     swedish = set(_paths(_load("translations/sv.json")["entity"]))
     assert strings - swedish == set()
     assert swedish - strings == set()
+
+
+def test_the_card_address_carries_the_version_and_a_file_stamp():
+    from custom_components.myfitnesspal import card_url
+
+    first = card_url("1.2.3", 0x1F)
+    assert first == "/myfitnesspal_static/ha-myfitnesspal-card.js?v=1.2.3-1f"
+    assert card_url("1.2.3", 0x20) != first
+    assert card_url("1.2.4", 0x1F) != first

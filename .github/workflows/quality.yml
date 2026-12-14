@@ -91,7 +91,6 @@ jobs:
 
       - name: Check JavaScript syntax
         run: |
-          node --check custom_components/myfitnesspal/frontend/ha-myfitnesspal-loader.js
           node --check custom_components/myfitnesspal/frontend/ha-myfitnesspal-card.js
 
       - name: Run ESLint

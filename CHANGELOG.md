@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Load the card directly, without the separate loader file, at an address that changes whenever the card does, so a browser never keeps an old card after an update. If you added `ha-myfitnesspal-loader.js` as a dashboard resource by hand, remove that resource: the integration adds the card itself.
+- Write the version in one place, the manifest.
 - More than one MyFitnessPal account can be added: add the integration again and sign in with the other account. Each account has its own device, sensors, options, Refresh button and diagnostics, and makes its own requests. The first account keeps the device name `MyFitnessPal` (so its entity IDs stay as they were); further accounts are named `MyFitnessPal` followed by the account's name. The "only one account" message is gone.
 - A "too many requests" answer now pauses every account, not only the one that got it (a water-only answer pauses only water, for all). A refused sign-in, a 14-minute wait when nothing answered and the hourly water retry stay with the account they happened to.
 - The card has a visual editor (account, language, and which sections to show in what order) and a new optional `sections` setting that picks and orders the card's sections: `calories`, `macros`, `nutrients`, `details`, `diary` and `training`. `show_training` and `show_nutrition_details` still work.

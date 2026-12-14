@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate HA-MyFitnessPal release/version wiring before tagging."""
+"""Check that the version is written in one place: the manifest."""
 
 from __future__ import annotations
 
@@ -8,56 +8,33 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = ROOT / "custom_components" / "myfitnesspal" / "manifest.json"
-INIT = ROOT / "custom_components" / "myfitnesspal" / "__init__.py"
-LOADER = ROOT / "custom_components" / "myfitnesspal" / "frontend" / "ha-myfitnesspal-loader.js"
-CARD = ROOT / "custom_components" / "myfitnesspal" / "frontend" / "ha-myfitnesspal-card.js"
+COMPONENT = ROOT / "custom_components" / "myfitnesspal"
+MANIFEST = COMPONENT / "manifest.json"
+CARD = COMPONENT / "frontend" / "ha-myfitnesspal-card.js"
+VERSION = re.compile(r"\d+\.\d+\.\d+(?:[-.]?(?:a|b|rc|dev)\.?\d+)?")
 
 
 def fail(message: str) -> None:
     raise SystemExit(f"ERROR: {message}")
 
 
-manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-version = manifest.get("version")
-if not isinstance(version, str) or not version:
+version = json.loads(MANIFEST.read_text(encoding="utf-8")).get("version")
+if not isinstance(version, str) or not VERSION.fullmatch(version):
     fail("manifest.json has no valid version")
 
-init_text = INIT.read_text(encoding="utf-8")
-loader_text = LOADER.read_text(encoding="utf-8")
-card_text = CARD.read_text(encoding="utf-8")
+# Nothing else may repeat it: the card gets it from its own address.
+for path in sorted(COMPONENT.rglob("*")):
+    if path == MANIFEST or path.suffix not in {".py", ".js", ".json"}:
+        continue
+    if version in path.read_text(encoding="utf-8"):
+        fail(f"{path.relative_to(ROOT)} repeats the version {version!r}")
 
-init_match = re.search(r"ha-myfitnesspal-loader\.js\?v=([^\"']+)", init_text)
-if not init_match:
-    fail("__init__.py does not contain a versioned loader URL")
-if init_match.group(1) != version:
-    fail(
-        f"loader cache version {init_match.group(1)!r} does not match manifest {version!r}"
-    )
+if (COMPONENT / "frontend" / "ha-myfitnesspal-loader.js").exists():
+    fail("the frontend loader is back; the card is loaded directly")
 
-loader_match = re.search(
-    r'HA_MFP_LOADER_VERSION\s*=\s*"([^"]+)"',
-    loader_text,
-)
-if not loader_match:
-    fail("frontend loader has no HA_MFP_LOADER_VERSION")
-if loader_match.group(1) != version:
-    fail(
-        f"frontend loader version {loader_match.group(1)!r} does not match manifest {version!r}"
-    )
-
-card_match = re.search(
-    r'HA_MFP_CARD_VERSION\s*=\s*"([^"]+)"',
-    card_text,
-)
-if not card_match:
-    fail("frontend card has no HA_MFP_CARD_VERSION")
-if card_match.group(1) != version:
-    fail(
-        f"frontend card version {card_match.group(1)!r} does not match manifest {version!r}"
-    )
-
-if 'customElements.define("ha-myfitnesspal-card"' not in card_text:
+if 'customElements.define("ha-myfitnesspal-card"' not in CARD.read_text(
+    encoding="utf-8"
+):
     fail("card module does not register ha-myfitnesspal-card")
 
 print(f"Release wiring OK: {version}")
