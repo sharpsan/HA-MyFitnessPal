@@ -172,16 +172,52 @@ async def test_a_second_account_can_be_added_while_an_entry_exists(
     assert len(hass.config_entries.async_entries(DOMAIN)) == 2
 
 
-async def test_same_account_aborts_already_configured(hass: HomeAssistant):
+async def test_same_account_under_another_name_aborts_already_configured(
+    hass: HomeAssistant,
+):
     """The same account again is stopped by its unique id."""
     _existing_entry(hass)
     result = await _start_user(hass)
     with patch(LOGIN, return_value=_session()):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], _credentials()
+            result["flow_id"], _credentials("example-other-name")
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.parametrize("typed", [USERNAME, USERNAME.upper(), f" {USERNAME} "])
+async def test_a_name_that_is_already_set_up_is_turned_away_without_signing_in(
+    hass: HomeAssistant, typed
+):
+    _existing_entry(hass)
+    result = await _start_user(hass)
+    with patch(LOGIN, return_value=_session()) as sign_in:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _credentials(typed)
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    sign_in.assert_not_called()
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+async def test_adding_an_account_that_is_waiting_for_a_new_sign_in_is_stopped(
+    hass: HomeAssistant,
+):
+    entry = _existing_entry(hass)
+    await _start_reauth(hass, entry)
+    result = await _start_user(hass)
+    with patch(LOGIN, return_value=_session()):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _credentials("example-other-name")
+        )
+    assert result["type"] is FlowResultType.ABORT
+    # Which of the two depends on the Home Assistant version; both have text.
+    assert result["reason"] in ("already_in_progress", "already_configured")
+    assert result["reason"] in _load("translations/en.json")["config"]["abort"]
+    assert dict(entry.data)[CONF_REFRESH_TOKEN] == "example-old-token"
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
@@ -271,10 +307,16 @@ def test_error_keys_match_in_both_languages():
     )
 
 
-@pytest.mark.parametrize("path", ["strings.json", "translations/sv.json"])
+@pytest.mark.parametrize(
+    "path", ["strings.json", "translations/en.json", "translations/sv.json"]
+)
 def test_abort_reasons_have_text(path):
     abort = _load(path)["config"]["abort"]
-    assert set(abort) == {"already_configured", "reauth_successful"}
+    assert set(abort) == {
+        "already_configured",
+        "already_in_progress",
+        "reauth_successful",
+    }
     assert all(abort.values())
 
 
@@ -299,3 +341,17 @@ async def test_unexpected_error_is_logged_without_the_password(
         )
     assert result["errors"] == {"base": "unknown"}
     assert PASSWORD not in caplog.text
+
+
+async def test_a_sign_in_that_could_not_connect_is_logged_without_the_password(
+    hass: HomeAssistant, caplog
+):
+    result = await _start_user(hass)
+    with patch(LOGIN, side_effect=MfpUnavailable("example reason")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _credentials()
+        )
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert "Signing in to MyFitnessPal failed: example reason" in caplog.text
+    assert PASSWORD not in caplog.text
+    assert USERNAME not in caplog.text

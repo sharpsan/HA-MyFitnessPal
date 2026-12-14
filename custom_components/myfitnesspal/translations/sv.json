@@ -27,6 +27,7 @@
     },
     "abort": {
       "already_configured": "Det här MyFitnessPal-kontot är redan konfigurerat.",
+      "already_in_progress": "Home Assistant väntar redan på att du loggar in på det här MyFitnessPal-kontot. Slutför den inloggningen i stället.",
       "reauth_successful": "Återansluten till MyFitnessPal."
     }
   },

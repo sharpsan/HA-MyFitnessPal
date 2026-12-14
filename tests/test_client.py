@@ -8,7 +8,8 @@ import base64
 import datetime
 from pathlib import Path
 import time
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import httpx
 import jwt
@@ -270,6 +271,10 @@ def test_water_bad_replies(response):
         (429, {"Retry-After": "30"}, MfpThrottled, 30.0),
         (429, {}, MfpThrottled, None),
         (429, {"Retry-After": "Wed, 21 Oct 2037 07:28:00 GMT"}, MfpThrottled, None),
+        (429, {"Retry-After": "inf"}, MfpThrottled, None),
+        (429, {"Retry-After": "nan"}, MfpThrottled, None),
+        (429, {"Retry-After": "-5"}, MfpThrottled, None),
+        (429, {"Retry-After": "0"}, MfpThrottled, 0.0),
         (403, {}, MfpThrottled, None),
         (500, {}, MfpUnavailable, None),
         (503, {}, MfpUnavailable, None),
@@ -331,6 +336,30 @@ def test_transport_error_while_refreshing_is_unavailable():
 
 
 # the library's sign-in errors -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("code", "quoted"),
+    [
+        ("login_required", True),
+        ("interaction_required", True),
+        (f"x{SECRET}", False),
+        ("a" * 41, False),
+    ],
+)
+def test_an_authorize_error_code_is_named_only_when_it_looks_like_one(
+    monkeypatch, code, quoted
+):
+    def raising(self, path, **kwargs):
+        raise mfp_api.MfpAuthError(f"oauth/authorize error: {code} {BODY_SECRET}")
+
+    monkeypatch.setattr(mfp_api.MfpClient, "_api_get", raising)
+    c = make(Server())
+    with pytest.raises(MfpUnavailable) as err:
+        c.diary(DAY)
+    c.close()
+    assert (code in str(err.value)) is quoted
+    assert BODY_SECRET not in str(err.value)
 
 
 @pytest.mark.parametrize(
@@ -442,6 +471,12 @@ def test_refresh_reply_without_a_token_is_a_bad_reply():
     c.close()
 
 
+def test_any_2xx_status_is_a_reply():
+    c = make(Server(**{DIARY: json_reply({"items": []}, status=299)}))
+    assert c.diary(DAY) == ([], [])
+    c.close()
+
+
 # refresh token ----------------------------------------------------------------
 
 
@@ -451,6 +486,13 @@ def test_refresh_token_reflects_a_refresh():
     assert c.refresh_token == STORED
     c.diary(DAY)
     assert c.refresh_token == ROTATED
+    c.close()
+
+
+def test_refresh_token_falls_back_to_the_stored_one():
+    c = make(Server())
+    c._lib._session = SimpleNamespace(user_token=SimpleNamespace(refresh_token=None))
+    assert c.refresh_token == STORED
     c.close()
 
 
@@ -581,6 +623,19 @@ def test_close_is_idempotent_and_closes_both_clients():
     assert auth_http.is_closed
 
 
+def test_close_closes_each_client_once_and_swallows_their_errors():
+    http = MagicMock()
+    auth_http = MagicMock()
+    http.close.side_effect = RuntimeError("already gone")
+    c = Client(STORED, "example-user", http=http, auth_http=auth_http)
+    auth = MagicMock()
+    c._auth = auth
+    c.close()
+    c.close()
+    assert http.close.call_count == 1
+    assert auth.close.call_count == 1
+
+
 def test_failed_construction_closes_what_was_opened():
     transport = httpx.MockTransport(Server())
     http = httpx.Client(transport=transport)
@@ -706,6 +761,18 @@ def test_a_client_whose_access_token_has_expired_is_not_signed_in():
     assert c.signed_in is True
     c._lib._session.user_token.expires_at = time.time() - 1
     assert c.signed_in is False
+    c.close()
+
+
+def test_a_sign_in_about_to_run_out_counts_as_run_out():
+    """The library renews half a minute early, so that is when it is asked."""
+    server = Server(**{DIARY: json_reply({"items": []})})
+    c = make(server)
+    c.diary(DAY)
+    c._lib._session.user_token.expires_at = time.time() + 20
+    assert c.signed_in is False
+    c._lib._session.user_token.expires_at = time.time() + 60
+    assert c.signed_in is True
     c.close()
 
 

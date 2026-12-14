@@ -47,6 +47,8 @@ def _error_for(err: BaseException) -> str:
     if isinstance(err, client.MfpThrottled):
         return "throttled"
     if isinstance(err, (client.MfpUnavailable, client.MfpBadReply)):
+        # The text is one of the client module's own fixed sentences.
+        _LOGGER.warning("Signing in to MyFitnessPal failed: %s", err)
         return "cannot_connect"
     # Only the exception type and traceback are logged, never the credentials.
     _LOGGER.exception("Unexpected error while signing in to MyFitnessPal")
@@ -73,6 +75,14 @@ class MyFitnessPalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             username = user_input[CONF_USERNAME].strip()
             password = user_input[CONF_PASSWORD]
+
+            # An account that is already set up is turned away before
+            # MyFitnessPal is asked anything.
+            typed = username.casefold()
+            for entry in self._async_current_entries():
+                stored = entry.data.get(CONF_USERNAME)
+                if isinstance(stored, str) and stored.casefold() == typed:
+                    return self.async_abort(reason="already_configured")
 
             try:
                 domain_user_id, refresh_token = await _async_login(

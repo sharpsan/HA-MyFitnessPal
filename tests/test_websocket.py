@@ -568,6 +568,19 @@ async def test_a_closed_connection_is_forgotten(hass, setup, hass_ws_client):
     await _update(hass, entry)
 
 
+async def test_a_connection_closed_after_its_account_was_removed_leaves_nothing(
+    hass, setup, hass_ws_client
+):
+    entry = await setup()
+    ws = await hass_ws_client(hass)
+    await _subscribe(ws)
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    await ws.close()
+    await hass.async_block_till_done()
+    assert entry.entry_id not in hass.data.get(DOMAIN, {}).get("feed_subscribers", {})
+
+
 # day_message on its own -------------------------------------------------------
 
 

@@ -246,7 +246,9 @@ def ws_subscribe(
 
     @callback
     def _unsubscribe() -> None:
-        _subscribers(hass, entry_id).discard(_send)
+        # Not _subscribers(): that would bring back a removed entry's set.
+        store = hass.data.get(DOMAIN, {}).get(_SUBSCRIBERS, {})
+        store.get(entry_id, set()).discard(_send)
 
     _subscribers(hass, entry_id).add(_send)
     connection.subscriptions[msg_id] = _unsubscribe

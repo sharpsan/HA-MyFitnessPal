@@ -19,6 +19,8 @@ Contents: [Install](#install) · [Set up](#set-up) · [What you get](#what-you-g
 3. Find **HA-MyFitnessPal** in HACS and download it.
 4. Restart Home Assistant.
 
+If you installed the original HA-MyFitnessPal through HACS, remove that repository from HACS first (your account, entities and their history stay), then add this one. Both install into the same folder, so only one of them can be in HACS at a time.
+
 ### Manually
 
 Copy the `custom_components/myfitnesspal` folder of this repository to `/config/custom_components/myfitnesspal`, then restart Home Assistant.
@@ -276,7 +278,8 @@ Each event holds exactly these fields:
 | Symptom | What it means |
 | --- | --- |
 | Home Assistant asks you to sign in again | MyFitnessPal refused the stored token or credentials. Sign in again with the same account; a different account is rejected. Nothing is asked of MyFitnessPal until you do. |
-| "Could not connect to MyFitnessPal" while signing in | MyFitnessPal could not be reached or sent something unusable. Try again later. |
+| "Could not connect to MyFitnessPal" while signing in | MyFitnessPal could not be reached, or its sign-in answered with something other than a plain yes or no (this can include an extra step the integration cannot complete, such as a consent page). Home Assistant's log has a "Signing in to MyFitnessPal failed" line saying which. Check that you can sign in on MyFitnessPal's own site or app, then try again later. |
+| "This MyFitnessPal account is already configured" | The name you typed, or the account behind it, is already set up. When the name matches, MyFitnessPal is not asked at all. To sign in again, use the sign-in request Home Assistant shows for that account. |
 | "MyFitnessPal is limiting sign-ins right now" | Try again later. |
 | Sensors are unavailable | A read failed and no value from the last hour is kept (for the goals, from the last 12 hours), or updates are waiting after "too many requests". The Refresh button, the card and the diagnostics say when updates resume. |
 | The Refresh button shows an error | It was used less than a minute ago (the message says how many seconds to wait), or updates are waiting (the message gives the time they resume). Both messages are in English only. |
@@ -286,6 +289,7 @@ Each event holds exactly these fields:
 ## Privacy and limits
 
 - Your password is used only while you sign in and is not stored.
+- The name you signed in with is the account's title in Home Assistant, and Home Assistant's own log lines about an account quote that title. Look through a log before you post it anywhere public. The integration's own log lines and its diagnostics never contain it.
 - Your data goes straight from MyFitnessPal to your Home Assistant. This project runs no server, proxy or cloud service of its own.
 - Inside Home Assistant, the data feed carries the day's food diary, goals, water and exercise to any signed-in user who subscribes, administrator or not, the same people who can see the sensors. The list of accounts, which shows the names they signed in with, is for administrators only. Device names and entity IDs never contain that name.
 - The integration reads: the food diary, nutrient totals, nutrient goals, water and the exercise diary with partner calorie adjustments. It does not read weight or multi-day reports and has no service or entity for writing anything back.

@@ -135,6 +135,13 @@ def test_exercise_energy_applied_to_goals_by_percentage():
     assert goals["fat"] == 60.0  # no percentage given
 
 
+def test_exercise_energy_becomes_fat_at_nine_calories_a_gram():
+    base = {"energy": 2000.0, "fat": 60.0}
+    config = {"assign_exercise_energy": True, "exercise_fat_percentage": 30}
+    goals = c._apply_exercise_energy_to_goals(base, config, 450.0)
+    assert goals["fat"] == pytest.approx(60 + 450 * 0.3 / 9)
+
+
 @pytest.mark.parametrize("bad", [None, "50", True, -5, 150])
 def test_a_bad_percentage_leaves_only_that_macro_unadjusted(bad):
     base = {"energy": 2000.0, "carbohydrates": 250.0, "protein": 100.0}

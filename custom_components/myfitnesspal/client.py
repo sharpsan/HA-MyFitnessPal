@@ -38,6 +38,8 @@ _NO_REDIRECT_RE = re.compile(r"^oauth/authorize did not redirect \(status (\d{3}
 _AUTHORIZE_ERROR_RE = re.compile(r"^oauth/authorize error: (\S+)")
 # The only codes read as "the sign-in server said no to these credentials".
 _AUTHORIZE_REFUSED = frozenset({"access_denied", "invalid_grant"})
+# An error code is quoted in a message only when it looks like one.
+_CODE_RE = re.compile(r"^[a-z_]{1,40}$")
 
 
 class MfpError(Exception):
@@ -119,8 +121,11 @@ def _from_auth_error(err: MfpAuthError) -> MfpError:
         return MfpUnavailable(f"MyFitnessPal sign-in failed (status {status})")
 
     if match := _AUTHORIZE_ERROR_RE.match(text):
-        if match.group(1) in _AUTHORIZE_REFUSED:
+        code = match.group(1)
+        if code in _AUTHORIZE_REFUSED:
             return MfpRejected("MyFitnessPal refused the sign-in")
+        if _CODE_RE.match(code):
+            return MfpUnavailable(f"MyFitnessPal sign-in is unavailable ({code})")
         return MfpUnavailable("MyFitnessPal sign-in is unavailable")
 
     if text.startswith("session has no refresh_token"):

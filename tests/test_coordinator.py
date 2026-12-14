@@ -605,6 +605,24 @@ async def test_an_outage_waits_before_asking_again(hass, setup, freezer):
     assert entry.runtime_data.last_update_success is True
 
 
+async def test_a_round_of_unusable_replies_and_failures_waits_too(
+    hass, setup, freezer
+):
+    """A reply that cannot be read is not an answer."""
+    client = _client()
+    entry = await setup(client)
+    client.diary.return_value = 5
+    client.water_ml.side_effect = MfpUnavailable("down")
+    await _refresh(hass, entry)
+    assert entry.runtime_data.data.sources["diary"].error == "bad_reply"
+    client.reset_mock()
+
+    freezer.tick(OUTAGE_PAUSE - timedelta(seconds=1))
+    await _refresh(hass, entry)
+    assert _asked(client) == []
+    assert entry.runtime_data.data.sources["diary"].error == "waiting"
+
+
 async def test_the_outage_wait_is_fourteen_minutes():
     assert OUTAGE_PAUSE == timedelta(minutes=14)
 
@@ -1731,9 +1749,12 @@ async def test_an_update_within_a_minute_falls_back_on_what_a_reload_kept(
 
 
 async def _fail_everything_for_a_long_time(hass, setup, freezer):
-    """Succeed once, then 13 hours of outage and a failed round."""
+    """Succeed once, then 13 hours of outage and a failed round.
+
+    All within one day, so the day held from before is still today's.
+    """
     client = _client()
-    entry = await setup(client)
+    entry = await setup(client, start="2026-03-10 00:10:00+00:00")
     freezer.tick(timedelta(hours=13))
     for name in SOURCES:
         getattr(client, name).side_effect = MfpUnavailable("down")
