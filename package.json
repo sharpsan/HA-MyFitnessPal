@@ -1,0 +1,13 @@
+{
+  "name": "ha-myfitnesspal-dev",
+  "version": "0.0.0",
+  "description": "Development tooling for the bundled Lovelace card (tests only).",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:card": "node --test tests/card/probe.mjs tests/card/rig.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "31.3.0"
+  }
+}

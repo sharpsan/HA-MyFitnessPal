@@ -275,7 +275,7 @@ A major credit goes to **Nathan Walker / Rift-Walker**, creator of [`mfp-api`](h
 - `main` tracks the current tested/stable version.
 - `dev` is used for active development and prerelease verification before promotion to `main`.
 - Pushes to development are checked with Python/Ruff, frontend syntax/ESLint, Hassfest/HACS validation, CodeQL and release-version sanity checks.
-- Tests live in `tests/`: `python -m pytest` (see `requirements_test.txt`; they use invented data and never contact MyFitnessPal) and `node --test tests/card/probe.mjs` for the card.
+- Tests live in `tests/`: `python -m pytest` (see `requirements_test.txt`; they use invented data and never contact MyFitnessPal) and `npm ci` then `npm run test:card` for the card (a jsdom rig in `tests/card/`).
 - Releases are made by hand from a commit whose checks have passed; no workflow publishes or moves a branch.
 
 ## Current status

@@ -97,5 +97,8 @@ jobs:
       - name: Run ESLint
         run: npx --yes eslint@10.8.1 custom_components/myfitnesspal/frontend/*.js
 
+      - name: Install card test dependencies
+        run: npm ci
+
       - name: Run card tests
-        run: node --test tests/card/probe.mjs
+        run: npm run test:card
