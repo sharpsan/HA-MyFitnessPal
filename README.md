@@ -198,7 +198,7 @@ When something goes wrong:
 | Nothing answers (an outage) | Waits 14 minutes before asking again, even if Home Assistant retries the setup in between. Only that account waits. |
 | MyFitnessPal refuses the sign-in | Asks nothing more until you have signed in again. Home Assistant shows a sign-in prompt. This is what a refused diary read means. A refused goals read after a diary read that worked is not a refused sign-in: it counts as a failed goals read (below), with no sign-in prompt. |
 | Only the water read is refused or unusable | Water is tried again after an hour. A refusal from the water read alone does not ask you to sign in again. |
-| The goals read fails | Tried again after an hour, not on every update. Goals that were due but not asked, because the diary read before them failed, are asked again at the next update. The goals on hand are used for up to 12 hours meanwhile. |
+| The goals read fails | Tried again after an hour, not on every update. Goals that were due but not asked, because the diary read before them failed, are asked again by the next update that asks MyFitnessPal at all. The goals on hand are used for up to 12 hours meanwhile. |
 | The network fails while the sign-in is being renewed | The rest of that update's reads are skipped, since each would only repeat the renewal. A read that fails while the sign-in is still good does not skip the others. |
 | An update fails entirely | The sensors become unavailable, and old data is never shown as current. Another update within the minute fails too, without asking MyFitnessPal. |
 

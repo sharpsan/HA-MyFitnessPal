@@ -415,6 +415,9 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         # One update at a time, whatever asked for it.
         async with self._update_lock:
             if self._closing:
+                # Nothing is asked, and what is shown stays as it is.
+                if self.data is not None:
+                    return self.data
                 raise UpdateFailed("The integration is being unloaded")
             try:
                 data = await self._update()
@@ -502,8 +505,10 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                 # The account was signed in again: work from that sign-in,
                 # not from the one this client was made with.
                 await self.hass.async_add_executor_job(self.close)
-                self._client_token = stored
+                # Only once the new client exists, so a failure here is
+                # tried again by the next update.
                 await self._async_setup()
+                self._client_token = stored
             self._last_asked = now
             goals_wanted = self._goals_wanted
             self._goals_wanted = False
@@ -528,6 +533,10 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             if isinstance(err, MfpRejected) and name != "water":
                 if name == "goals" and "diary" in values:
                     continue
+                if self.entry.data.get(CONF_REFRESH_TOKEN) != self._client_token:
+                    # Refused with a sign-in that has been replaced since
+                    # the update began: the new one has yet to be tried.
+                    raise UpdateFailed("MyFitnessPal refused the old sign-in") from err
                 self._rejected_token = self._client_token
                 raise ConfigEntryAuthFailed("MyFitnessPal refused the sign-in") from err
         for name, err in errors.items():

@@ -70,7 +70,7 @@ This project now continues separately from the original HA-MyFitnessPal, startin
 - A card that cannot be set up (for example its file can't be served) no longer stops the integration from loading; one error is logged and the sensors work as usual.
 - A day with nothing logged no longer reads unknown for nutrients that have a goal but no sensor of their own: they read zero with the whole goal remaining.
 - An old card is no longer kept by the browser after an update: the card's address changes with it.
-- The goals no longer wait an hour when their read was only skipped, because an earlier read in the same update had already failed or was told to slow down: they are asked again at the next update, and so is a goals request from the Refresh button.
+- The goals no longer wait an hour when their read was only skipped, because an earlier read in the same update had already failed or was told to slow down: they are asked again by the next update that asks MyFitnessPal at all, and so is a goals request from the Refresh button.
 - Reloading the integration while an update is running or just about to start is safe: the reload waits, and no update starts behind it. An unload that does not go through leaves the integration working.
 - Signing in again while an update is running keeps the new sign-in: the update no longer overwrites it with an older one, and a refusal met with the old sign-in is not held against the new one.
 - The card clears an old error or an old day at once when Home Assistant reconnects, instead of leaving it on screen until the next data arrives.

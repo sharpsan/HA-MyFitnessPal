@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.myfitnesspal import async_unload_entry
+
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -2729,8 +2731,11 @@ async def test_nothing_is_asked_while_an_unload_is_under_way(hass, setup, freeze
     await coordinator.async_refresh()
     await hass.async_block_till_done()
 
+    # Nothing is asked, and what is shown stays exactly as it was.
+    held = coordinator.data
     assert client.method_calls == []
-    assert coordinator.last_update_success is False
+    assert coordinator.last_update_success is True
+    assert coordinator.data is held
     assert coordinator._last_asked == asked_at
     assert dict(memory) == snapshot
 
@@ -2740,6 +2745,44 @@ async def test_nothing_is_asked_while_an_unload_is_under_way(hass, setup, freeze
     await hass.async_block_till_done()
     assert _asked(client) == ["diary", "water_ml"]
     assert coordinator.last_update_success is True
+
+
+async def test_an_unload_that_raises_leaves_updates_running(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client)
+    coordinator = entry.runtime_data
+
+    with (
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            side_effect=RuntimeError("boom"),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        await async_unload_entry(hass, entry)
+
+    assert coordinator._closing is False
+    client.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+    client.close.assert_not_called()
+
+
+async def test_a_client_that_cannot_be_rebuilt_is_tried_again(hass, setup, freezer):
+    old, new = _client(), _client()
+    factory = MagicMock(side_effect=[old, MfpUnavailable("no client"), new])
+    entry = await setup(old, factory=factory)
+    coordinator = entry.runtime_data
+    _sign_in_again(hass, entry)
+
+    await _refresh(hass, entry)
+    assert coordinator.last_update_success is False
+
+    await _refresh(hass, entry)
+    assert coordinator.last_update_success is True
+    assert _asked(new) == ["diary", "water_ml"]
+    assert factory.call_count == 3
 
 
 # A newer sign-in is not replaced or blamed by an old client -------------------------
@@ -2791,7 +2834,7 @@ async def test_a_token_renewed_by_an_update_does_not_replace_a_newer_sign_in(
     assert entry.data[CONF_REFRESH_TOKEN] == NEW_TOKEN
 
 
-async def test_a_refusal_blames_the_token_of_the_client_that_met_it(
+async def test_a_refusal_of_a_replaced_sign_in_is_not_held_against_the_new_one(
     hass, setup, freezer
 ):
     old, new = _client(), _client()
@@ -2815,11 +2858,14 @@ async def test_a_refusal_blames_the_token_of_the_client_that_met_it(
     await update
     await hass.async_block_till_done()
 
+    # The refused sign-in had already been replaced: nothing is held against
+    # the new one, and nobody is asked to sign in a second time.
     assert coordinator.last_update_success is False
-    assert coordinator._rejected_token == OLD_TOKEN
+    assert coordinator._rejected_token is None
     assert entry.data[CONF_REFRESH_TOKEN] == NEW_TOKEN
+    assert _reauth_sources(hass) == []
 
-    # The new sign-in is not the refused one: it is asked with.
+    # The new sign-in is asked with.
     new.reset_mock()
     await _refresh(hass, entry)
     assert _asked(new) == ["diary", "water_ml"]

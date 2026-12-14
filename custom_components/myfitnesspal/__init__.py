@@ -131,9 +131,15 @@ async def async_unload_entry(
 ) -> bool:
     """Unload a MyFitnessPal config entry."""
     coordinator: MyFitnessPalCoordinator = entry.runtime_data
-    await coordinator.async_wait_idle()
-    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        coordinator.resume()
+    unloaded = False
+    try:
+        await coordinator.async_wait_idle()
+        unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    finally:
+        # However the unload fell through, updates carry on.
+        if not unloaded:
+            coordinator.resume()
+    if not unloaded:
         return False
 
     await hass.async_add_executor_job(coordinator.close)
