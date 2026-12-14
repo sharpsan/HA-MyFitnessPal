@@ -19,6 +19,15 @@ language: en
 show_training: true
 show_nutrition_details: true
 
+# Optional. Which sections to show, and in what order. Without it the card
+# shows all of them: calories, macros, nutrients (water, fiber and sugar),
+# details (nutrition details), diary and training. show_training: false and
+# show_nutrition_details: false still remove their sections.
+# sections:
+#   - calories
+#   - diary
+#   - macros
+
 # Supported card languages:
 #   en = English
 #   sv = Swedish

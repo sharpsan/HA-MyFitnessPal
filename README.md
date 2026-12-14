@@ -175,12 +175,13 @@ The card gets its data from the integration's [data feed](#data-feed), so it nee
 type: custom:ha-myfitnesspal-card
 ```
 
-All options are optional:
+You can also set the card up in the visual editor: choose the account and language, and pick and reorder the sections. `show_training` and `show_nutrition_details` are set in YAML only. All options are optional:
 
 | Option | Meaning |
 | --- | --- |
 | `entry_id` | Which MyFitnessPal account to show. Needed only when more than one account is set up; the card then says so until you choose one. The IDs are listed by the `myfitnesspal/accounts` command of the [data feed](#data-feed). |
 | `language` | `en` or `sv`. By default the card follows your Home Assistant language. |
+| `sections` | The sections to show, in order, from `calories`, `macros`, `nutrients` (water, fiber and sugar), `details` (nutrition details), `diary` and `training`. Unknown names are ignored, a name repeated counts once, and an empty list shows everything in the usual order. Default: all, in that order. |
 | `show_training` | `false` hides the exercise section. Default `true`. |
 | `show_nutrition_details` | `false` hides the secondary nutrient section. Default `true`. |
 
@@ -191,6 +192,7 @@ type: custom:ha-myfitnesspal-card
 language: en
 show_training: true
 show_nutrition_details: true
+sections: [calories, diary, macros]
 ```
 
 Earlier versions asked for `nutrition_entity` and `exercise_entity`. They are no longer needed and are ignored, so existing dashboards keep working without changes.

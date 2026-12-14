@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The card has a visual editor (account, language, and which sections to show in what order) and a new optional `sections` setting that picks and orders the card's sections: `calories`, `macros`, `nutrients`, `details`, `diary` and `training`. `show_training` and `show_nutrition_details` still work.
+- The card sizes itself for the sections view (full width, as tall as its content) and is listed in the card picker as "MyFitnessPal", with a link to its documentation.
 - The card shows one quiet line above the day when its data is old or missing: that the integration is not asking MyFitnessPal until a given time, that it is showing the diary, goals or water from an earlier time, or that there is nothing from MyFitnessPal for some of them. It shows nothing when all is well.
 - The card shows water in US fluid ounces when Home Assistant uses US units, and workout start times in Home Assistant's time zone instead of the browser's (a start time with no time zone is shown as written).
 - Card wording: "1 workout" and "1 value" in the singular, a remaining amount that rounds to 0 no longer reads "over", a meal whose foods have no calories shows a dash instead of "0 kcal", meals with no name are listed under "Other" (other meal names appear after the usual ones in the order MyFitnessPal gives them), and the Swedish card says "pass", "Kvällssnacks" and "Repetitioner/set" where English words had slipped in.

@@ -144,6 +144,88 @@ const I18N = {
   },
 };
 
+// Texts of the visual editor. They are chosen by the language of the Home
+// Assistant interface, which the editor's label callbacks are not given, so
+// formLanguage() looks for it.
+const EDITOR_I18N = {
+  sv: {
+    entry_id: "Konto",
+    language: "Språk",
+    sections: "Delar och ordning",
+    entry_idHelper: "Behövs bara om fler än ett MyFitnessPal-konto är konfigurerat.",
+    languageHelper: "Automatiskt följer Home Assistants språk.",
+    sectionsHelper: "Lämna tomt för att visa allt i vanlig ordning. Dra för att ändra ordningen.",
+    auto: "Automatiskt",
+    english: "English",
+    swedish: "Svenska",
+    calories: "Kalorier",
+    macros: "Kolhydrater, fett och protein",
+    nutrients: "Vatten, fiber och socker",
+    details: "Näringsdetaljer",
+    diary: "Dagbok",
+    training: "Träning",
+  },
+  en: {
+    entry_id: "Account",
+    language: "Language",
+    sections: "Sections and order",
+    entry_idHelper: "Needed only when more than one MyFitnessPal account is set up.",
+    languageHelper: "Automatic follows the Home Assistant language.",
+    sectionsHelper: "Leave empty to show everything in the usual order. Drag to change the order.",
+    auto: "Automatic",
+    english: "English",
+    swedish: "Svenska",
+    calories: "Calories",
+    macros: "Carbs, fat and protein",
+    nutrients: "Water, fiber and sugar",
+    details: "Nutrition details",
+    diary: "Diary",
+    training: "Exercise",
+  },
+};
+
+// The sections of the card in their usual order, with the rough height of
+// each in masonry rows (what getCardSize adds up).
+const SECTION_ROWS = {
+  calories: 2,
+  macros: 2,
+  nutrients: 1,
+  details: 1,
+  diary: 2,
+  training: 4,
+};
+const SECTION_NAMES = Object.keys(SECTION_ROWS);
+
+// The sections to show, in order, for a card configuration: the names from
+// `sections` that exist (the first of any repeated name), or all of them
+// when there are none; then without those that show_training and
+// show_nutrition_details switch off. If that leaves nothing, the usual
+// sections minus the switched-off ones.
+function resolveSections(config) {
+  const listed = typeof config?.sections === "string" ? [config.sections] : config?.sections;
+  const wanted = [];
+  for (const name of Array.isArray(listed) ? listed : []) {
+    if (typeof name === "string" && SECTION_NAMES.includes(name) && !wanted.includes(name)) wanted.push(name);
+  }
+  const allowed = (name) =>
+    !(name === "training" && config?.show_training === false) &&
+    !(name === "details" && config?.show_nutrition_details === false);
+  const shown = wanted.filter(allowed);
+  return shown.length ? shown : SECTION_NAMES.filter(allowed);
+}
+
+function formLanguage() {
+  let language = "";
+  try {
+    language = String(
+      window.document.querySelector("home-assistant")?.hass?.locale?.language || window.document.documentElement?.lang || ""
+    );
+  } catch {
+    // No document to ask: English.
+  }
+  return language.toLowerCase().startsWith("sv") ? "sv" : "en";
+}
+
 class HAMyFitnessPalCard extends HTMLElement {
   constructor() {
     super();
@@ -181,6 +263,7 @@ class HAMyFitnessPalCard extends HTMLElement {
       show_nutrition_details: true,
       ...config,
     };
+    this._sections = resolveSections(this._config);
     this._sync();
     this._render();
   }
@@ -200,11 +283,61 @@ class HAMyFitnessPalCard extends HTMLElement {
   }
 
   getCardSize() {
-    return this._config?.show_training === false ? 8 : 12;
+    const sections = this._sections || resolveSections(this._config);
+    return sections.reduce((sum, name) => sum + SECTION_ROWS[name], 0);
+  }
+
+  // For the sections view: the whole width of a section, as tall as the
+  // content, and not narrower than half a section.
+  getGridOptions() {
+    return { columns: 12, rows: "auto", min_columns: 6 };
   }
 
   static getStubConfig() {
     return {};
+  }
+
+  // The visual editor: Home Assistant draws a form from this schema. Keys
+  // that are not in it (nutrition_entity and exercise_entity from earlier
+  // versions, show_training, show_nutrition_details) are kept as they are.
+  static getConfigForm() {
+    const e = EDITOR_I18N[formLanguage()];
+    return {
+      schema: [
+        {
+          name: "entry_id",
+          required: false,
+          selector: { config_entry: { integration: "myfitnesspal" } },
+        },
+        {
+          name: "language",
+          required: false,
+          selector: {
+            select: {
+              mode: "list",
+              options: [
+                { value: "auto", label: e.auto },
+                { value: "en", label: e.english },
+                { value: "sv", label: e.swedish },
+              ],
+            },
+          },
+        },
+        {
+          name: "sections",
+          required: false,
+          selector: {
+            select: {
+              multiple: true,
+              reorder: true,
+              options: SECTION_NAMES.map((name) => ({ value: name, label: e[name] })),
+            },
+          },
+        },
+      ],
+      computeLabel: (schema) => EDITOR_I18N[formLanguage()][schema?.name],
+      computeHelper: (schema) => EDITOR_I18N[formLanguage()][`${schema?.name}Helper`],
+    };
   }
 
   _entryId() {
@@ -1507,18 +1640,17 @@ class HAMyFitnessPalCard extends HTMLElement {
 
     const nutritionEntity = this._nutritionView();
     const exerciseEntity = this._exerciseView();
+    const renderers = {
+      calories: () => this._renderCalories(nutritionEntity),
+      macros: () => this._renderMacros(nutritionEntity),
+      nutrients: () => this._renderSmallNutrients(nutritionEntity),
+      details: () => this._renderNutritionDetails(nutritionEntity),
+      diary: () => this._renderDiary(nutritionEntity),
+      training: () => this._renderTraining(exerciseEntity),
+    };
+    const body = (this._sections || resolveSections(this._config)).map((name) => renderers[name]()).join("");
 
-    const calories = this._renderCalories(nutritionEntity);
-    const macros = this._renderMacros(nutritionEntity);
-    const smallNutrients = this._renderSmallNutrients(nutritionEntity);
-    const nutritionDetails = this._renderNutritionDetails(nutritionEntity);
-    const diary = this._renderDiary(nutritionEntity);
-    const training =
-      this._config.show_training !== false
-        ? this._renderTraining(exerciseEntity)
-        : "";
-
-    this._paint(`<div class="stack" data-key="stack">${this._renderNotice()}${calories}${macros}${smallNutrients}${nutritionDetails}${diary}${training}</div>`);
+    this._paint(`<div class="stack" data-key="stack">${this._renderNotice()}${body}</div>`);
   }
 
   // Puts the markup into the live shadow DOM by patching it, so nodes that
@@ -1717,9 +1849,10 @@ window.customCards = window.customCards || [];
 if (!window.customCards.some((card) => card.type === "ha-myfitnesspal-card")) {
   window.customCards.push({
     type: "ha-myfitnesspal-card",
-    name: "HA-MyFitnessPal Card",
+    name: "MyFitnessPal",
     description: "Read-only MyFitnessPal nutrition diary and exercise dashboard for Home Assistant.",
     preview: true,
+    documentationURL: "https://github.com/sharpsan/HA-MyFitnessPal#first-party-ha-myfitnesspal-card",
   });
 }
 
