@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- More than one MyFitnessPal account can be added: add the integration again and sign in with the other account. Each account has its own device, sensors, options, Refresh button and diagnostics, and makes its own requests. The first account keeps the device name `MyFitnessPal` (so its entity IDs stay as they were); further accounts are named `MyFitnessPal` followed by the account's name. The "only one account" message is gone.
+- A "too many requests" answer now pauses every account, not only the one that got it (a water-only answer pauses only water, for all). A refused sign-in, a 14-minute wait when nothing answered and the hourly water retry stay with the account they happened to.
 - The card has a visual editor (account, language, and which sections to show in what order) and a new optional `sections` setting that picks and orders the card's sections: `calories`, `macros`, `nutrients`, `details`, `diary` and `training`. `show_training` and `show_nutrition_details` still work.
 - The card sizes itself for the sections view (full width, as tall as its content) and is listed in the card picker as "MyFitnessPal", with a link to its documentation.
 - The card shows one quiet line above the day when its data is old or missing: that the integration is not asking MyFitnessPal until a given time, that it is showing the diary, goals or water from an earlier time, or that there is nothing from MyFitnessPal for some of them. It shows nothing when all is well.

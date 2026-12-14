@@ -241,8 +241,8 @@ async def test_subscribe_with_an_unknown_or_unloaded_entry_is_not_found(
 async def test_subscribe_with_several_loaded_entries_is_ambiguous(
     hass, setup, hass_ws_client
 ):
-    # Two entries can't both load (single_config_entry), so the second one's
-    # state is set by hand; the answer comes before its data is touched.
+    # The second entry's state is set by hand; the answer comes before its
+    # data is touched. Two really loaded accounts are tested elsewhere.
     await setup()
     other = _entry("Another account")
     other.add_to_hass(hass)

@@ -27,8 +27,7 @@
     },
     "abort": {
       "already_configured": "Det här MyFitnessPal-kontot är redan konfigurerat.",
-      "reauth_successful": "Återansluten till MyFitnessPal.",
-      "single_instance_allowed": "MyFitnessPal är redan konfigurerat. Bara ett konto kan anslutas."
+      "reauth_successful": "Återansluten till MyFitnessPal."
     }
   },
   "options": {

@@ -27,8 +27,7 @@
     },
     "abort": {
       "already_configured": "This MyFitnessPal account is already configured.",
-      "reauth_successful": "Reconnected to MyFitnessPal.",
-      "single_instance_allowed": "MyFitnessPal is already set up. Only one account can be connected."
+      "reauth_successful": "Reconnected to MyFitnessPal."
     }
   },
   "options": {

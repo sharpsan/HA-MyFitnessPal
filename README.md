@@ -122,6 +122,16 @@ Each event holds exactly these fields:
 - `meals` are in the order they first appear in the diary. `entries` are the same entries the Nutrition diary sensor has in its `entries` attribute. `calories` is the sum of the meal's energy, null when no entry has an energy value. A meal without a name has the name `""`.
 - `exercise` is null when the exercise data is unknown. Otherwise it holds the real exercise entries, the partner calorie adjustments, and the totals of calories and minutes (null when unknown).
 
+## More than one account
+
+To follow another MyFitnessPal account, add the integration again (**Settings → Devices & services → Add integration → MyFitnessPal**) and sign in with that account. Adding an account that is already set up is refused.
+
+- Each account has its own device, sensors, options, Refresh button and diagnostics. The first account you set up keeps the device name `MyFitnessPal`, so its entity IDs do not change; the device of every further account is named `MyFitnessPal` followed by the account's name, and its entity IDs follow from that.
+- Each account makes its own requests, so two accounts double the traffic to MyFitnessPal, three triple it, and so on. Each also keeps its own once-a-minute limit and its own 14-minute wait when nothing answers.
+- A "too many requests" answer pauses every account, since it is about where the requests come from: none of them asks again until the wait is over, they show the values they hold and say they are waiting, and the Refresh buttons refuse. When only the water read is told to slow down, only water waits, for every account.
+- A refused sign-in belongs to one account: only it asks you to sign in again, and the others carry on.
+- The card shows one account; with several set up, choose it with `entry_id` or in the card's editor (the IDs are listed by the `myfitnesspal/accounts` command of the [data feed](#data-feed)).
+
 ## Options
 
 Open the integration in **Settings → Devices & services**, then **Configure**.

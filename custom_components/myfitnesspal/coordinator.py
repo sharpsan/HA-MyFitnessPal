@@ -74,6 +74,11 @@ WATER_RETRY = timedelta(hours=1)
 # MyFitnessPal is asked at most this often, whatever asks for an update.
 MIN_REQUEST_GAP = MANUAL_REFRESH_MIN_GAP
 
+# Waits that hold for every account: "too many requests" is about where the
+# requests come from, not who they are for.
+SHARED_WAIT = "*"
+SHARED_WATER_WAIT = "*:water"
+
 _PARSE_ERRORS = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 # After an update in which nothing answered, wait this long before asking
@@ -270,14 +275,21 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         """
         return self.hass.data.setdefault(DOMAIN, {}).setdefault("paused_until", {})
 
-    def _is_paused(self, key: str, now: datetime) -> bool:
-        until = self._pauses.get(key)
-        if until is None:
-            return False
-        if now < until:
-            return True
-        del self._pauses[key]
-        return False
+    def _wait(self, key: str, shared: str, now: datetime) -> datetime | None:
+        """Return when a wait ends: this account's own or the shared one."""
+        latest: datetime | None = None
+        for name in (key, shared):
+            until = self._pauses.get(name)
+            if until is None:
+                continue
+            if now >= until:
+                del self._pauses[name]
+            elif latest is None or until > latest:
+                latest = until
+        return latest
+
+    def _is_paused(self, key: str, shared: str, now: datetime) -> bool:
+        return self._wait(key, shared, now) is not None
 
     def request_goals(self) -> None:
         """Read the goals again on the next update, however recent they are."""
@@ -285,10 +297,13 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
 
     def paused_until(self) -> datetime | None:
         """Return when updates resume if all of them are waiting, else None."""
-        until = self._pauses.get(self.entry.entry_id)
-        if until is not None and dt_util.utcnow() < until:
-            return until
-        return None
+        return self._wait(self.entry.entry_id, SHARED_WAIT, dt_util.utcnow())
+
+    def water_paused_until(self) -> datetime | None:
+        """Return when water is asked again if only water is waiting."""
+        return self._wait(
+            f"{self.entry.entry_id}:water", SHARED_WATER_WAIT, dt_util.utcnow()
+        )
 
     async def async_manual_refresh(self) -> None:
         """Re-read the goals and refresh now, for a person who asked for it.
@@ -367,10 +382,10 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             if self.data.date == target_date.isoformat():
                 return self.data
 
-        paused = self._is_paused(all_key, now)
+        paused = self._is_paused(all_key, SHARED_WAIT, now)
         # Water comes from a different host with its own limits: when only
         # that host has a problem, only water waits.
-        water_paused = self._is_paused(water_key, now)
+        water_paused = self._is_paused(water_key, SHARED_WATER_WAIT, now)
 
         record = self._goals_record
         goals_due = (
@@ -413,7 +428,11 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             if isinstance(err, MfpThrottled):
                 pause = timedelta(seconds=err.retry_after or 0)
                 pause = min(max(pause, THROTTLE_MIN_PAUSE), THROTTLE_MAX_PAUSE)
-                self._pauses[water_key if name == "water" else all_key] = now + pause
+                # Being told to slow down is about this Home Assistant, not
+                # one account: every account waits.
+                self._pauses[
+                    SHARED_WATER_WAIT if name == "water" else SHARED_WAIT
+                ] = now + pause
                 if name == "water":
                     self._water_wait_kind = "throttled"
                 _LOGGER.warning(

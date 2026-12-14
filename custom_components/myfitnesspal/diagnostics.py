@@ -107,11 +107,7 @@ async def async_get_config_entry_diagnostics(
 
     interval = coordinator.update_interval
     paused = coordinator.paused_until()
-    # The water wait is kept in the shared record, not on the coordinator.
-    record = hass.data.get(DOMAIN, {}).get("paused_until", {})
-    water_until = record.get(f"{entry.entry_id}:water")
-    if water_until is not None and dt_util.utcnow() >= water_until:
-        water_until = None
+    water_until = coordinator.water_paused_until()
 
     data = coordinator.data
     sources = data.sources if data is not None else {}

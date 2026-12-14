@@ -9,7 +9,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import AbortFlow, FlowResultType
+from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.myfitnesspal.client import (
     MfpBadReply,
@@ -154,36 +154,35 @@ async def test_user_step_errors_then_recovers(hass: HomeAssistant, exc, code):
 # Existing entry ----------------------------------------------------------------
 
 
-async def test_second_flow_is_aborted_while_an_entry_exists(hass: HomeAssistant):
-    """manifest.json sets single_config_entry, so Home Assistant stops the flow
-    before the integration's own already_configured check can run."""
+async def test_a_second_account_can_be_added_while_an_entry_exists(
+    hass: HomeAssistant,
+):
+    """The manifest no longer limits the integration to one entry."""
     _existing_entry(hass)
     result = await _start_user(hass)
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "single_instance_allowed"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    with patch(LOGIN, return_value=_session(user_id="other-user-id")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _credentials("other@example.invalid")
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
 
 
 async def test_same_account_aborts_already_configured(hass: HomeAssistant):
-    """Drive the step directly, to reach the integration's own unique-id check
-    that the manifest's single-entry limit otherwise pre-empts."""
+    """The same account again is stopped by its unique id."""
     _existing_entry(hass)
-    integration_flow = _flow_without_single_entry_limit(hass)
-    with (
-        patch(LOGIN, return_value=_session()),
-        pytest.raises(AbortFlow) as raised,
-    ):
-        await integration_flow.async_step_user(_credentials())
-    assert raised.value.reason == "already_configured"
-
-
-def _flow_without_single_entry_limit(hass: HomeAssistant):
-    from custom_components.myfitnesspal.config_flow import MyFitnessPalConfigFlow
-
-    flow = MyFitnessPalConfigFlow()
-    flow.hass = hass
-    flow.context = {"source": config_entries.SOURCE_USER}
-    flow.handler = DOMAIN
-    return flow
+    result = await _start_user(hass)
+    with patch(LOGIN, return_value=_session()):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _credentials()
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
 # Reauth ------------------------------------------------------------------------
@@ -275,11 +274,7 @@ def test_error_keys_match_in_both_languages():
 @pytest.mark.parametrize("path", ["strings.json", "translations/sv.json"])
 def test_abort_reasons_have_text(path):
     abort = _load(path)["config"]["abort"]
-    assert set(abort) == {
-        "already_configured",
-        "reauth_successful",
-        "single_instance_allowed",
-    }
+    assert set(abort) == {"already_configured", "reauth_successful"}
     assert all(abort.values())
 
 

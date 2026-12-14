@@ -8,6 +8,8 @@ The integration currently depends on [`Rift-Walker/mfp-api`](https://github.com/
 
 All requests go through one module, `custom_components/myfitnesspal/client.py`. No other module imports the upstream client, and that module contains no write call.
 
+Everything below is per account: each configured account has its own client, its own sign-in and its own updates, so the number of requests is multiplied by the number of accounts. The one thing shared is the wait after "too many requests", described below.
+
 A normal update, by default every 15 minutes (the options allow 30 or 60, and hourly from 00:00 to 06:00), makes two requests: one diary read (food and exercise together) and one water read. The goals are read at start and then at most every six hours, which adds a third request to those updates.
 
 Signing in costs requests too. The access token lasts about an hour, so at start-up and roughly once an hour the first read is preceded by two requests to the sign-in server (a client token and a token renewal). A read answered with 401 is retried once after a renewal; there is no other retry.
@@ -16,11 +18,11 @@ Two things add an update to the schedule, both through the coordinator's normal 
 
 When things go wrong the integration asks less, not more:
 
-- After "too many requests" or "forbidden" from the diary or goals, nothing is asked for at least an hour, and as long as MyFitnessPal says, up to a day. From the water host, only water waits.
-- When nothing answers at all, nothing is asked for the next 14 minutes, however often Home Assistant retries the setup.
-- Nothing asks more than once a minute, and only one update runs at a time. The first update of a new day is the one exception.
-- After a refused sign-in nothing is asked until the user has signed in again.
-- A failed goals read, or a refused or unusable water read, is tried again after an hour.
+- After "too many requests" or "forbidden" from the diary or goals, nothing is asked for at least an hour, and as long as MyFitnessPal says, up to a day. This wait is shared: when any account is told to slow down, no account asks until it is over (it is kept in `hass.data` under the shared keys `coordinator.SHARED_WAIT` and `coordinator.SHARED_WATER_WAIT`). From the water host, only water waits, again for every account.
+- When nothing answers at all for an account, nothing is asked for that account for the next 14 minutes, however often Home Assistant retries the setup. This wait is not shared.
+- Nothing asks more than once a minute per account, and only one update runs at a time per account. The first update of a new day is the one exception.
+- After a refused sign-in nothing is asked for that account until the user has signed in again; other accounts are not affected.
+- A failed goals read, or a refused or unusable water read, is tried again after an hour (per account).
 - When renewing the sign-in fails, the rest of that update's reads are skipped, because each would only repeat the failed renewal.
 
 ### Food diary
