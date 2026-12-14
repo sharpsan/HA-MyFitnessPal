@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
-import httpx
-from mfp_api import MfpAuth, MfpAuthError, MfpSession
 import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
+from . import client
 from .const import CONF_DOMAIN_USER_ID, CONF_REFRESH_TOKEN, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -19,17 +19,25 @@ _LOGGER = logging.getLogger(__name__)
 
 async def _async_login(
     hass: HomeAssistant, username: str, password: str
-) -> MfpSession:
-    """Authenticate against MFP without storing the password."""
+) -> tuple[str, str]:
+    """Sign in and return (domain_user_id, refresh_token).
 
-    def _login() -> MfpSession:
-        auth = MfpAuth()
-        try:
-            return auth.login(username, password)
-        finally:
-            auth.close()
+    The password is passed on for this call only and is never kept.
+    """
+    return await hass.async_add_executor_job(client.login, username, password)
 
-    return await hass.async_add_executor_job(_login)
+
+def _error_for(err: BaseException) -> str:
+    """Map a sign-in failure to an error key; log anything unexpected."""
+    if isinstance(err, client.MfpRejected):
+        return "invalid_auth"
+    if isinstance(err, client.MfpThrottled):
+        return "throttled"
+    if isinstance(err, (client.MfpUnavailable, client.MfpBadReply)):
+        return "cannot_connect"
+    # Only the exception type and traceback are logged, never the credentials.
+    _LOGGER.exception("Unexpected error while signing in to MyFitnessPal")
+    return "unknown"
 
 
 class MyFitnessPalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -37,7 +45,7 @@ class MyFitnessPalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def async_step_user(self, user_input=None):
+    async def async_step_user(self, user_input: dict[str, Any] | None = None):
         """Handle the initial setup step."""
         errors: dict[str, str] = {}
 
@@ -46,30 +54,22 @@ class MyFitnessPalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             password = user_input[CONF_PASSWORD]
 
             try:
-                session = await _async_login(self.hass, username, password)
-            except MfpAuthError:
-                errors["base"] = "invalid_auth"
-            except httpx.HTTPError:
-                errors["base"] = "cannot_connect"
-            except Exception:  # pragma: no cover - defensive fallback
-                _LOGGER.exception("Unexpected error while authenticating to MyFitnessPal")
-                errors["base"] = "unknown"
+                domain_user_id, refresh_token = await _async_login(
+                    self.hass, username, password
+                )
+            except Exception as err:  # noqa: BLE001
+                errors["base"] = _error_for(err)
             else:
-                await self.async_set_unique_id(session.domain_user_id)
+                await self.async_set_unique_id(domain_user_id)
                 self._abort_if_unique_id_configured()
-
-                refresh_token = session.user_token.refresh_token
-                if not refresh_token:
-                    errors["base"] = "no_refresh_token"
-                else:
-                    return self.async_create_entry(
-                        title=username,
-                        data={
-                            CONF_USERNAME: username,
-                            CONF_DOMAIN_USER_ID: session.domain_user_id,
-                            CONF_REFRESH_TOKEN: refresh_token,
-                        },
-                    )
+                return self.async_create_entry(
+                    title=username,
+                    data={
+                        CONF_USERNAME: username,
+                        CONF_DOMAIN_USER_ID: domain_user_id,
+                        CONF_REFRESH_TOKEN: refresh_token,
+                    },
+                )
 
         schema = vol.Schema(
             {
@@ -79,18 +79,16 @@ class MyFitnessPalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
-    async def async_step_reauth(self, entry_data):
+    async def async_step_reauth(self, entry_data: dict[str, Any]):
         """Start reauthentication."""
-        self._reauth_entry = self.hass.config_entries.async_get_entry(
-            self.context["entry_id"]
-        )
         return await self.async_step_reauth_confirm()
 
-    async def async_step_reauth_confirm(self, user_input=None):
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ):
         """Confirm reauthentication credentials."""
         errors: dict[str, str] = {}
-        entry = self._reauth_entry
-        assert entry is not None
+        entry = self._get_reauth_entry()
 
         username = entry.data.get(CONF_USERNAME, entry.title)
 
@@ -98,25 +96,20 @@ class MyFitnessPalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             username = user_input[CONF_USERNAME].strip()
             password = user_input[CONF_PASSWORD]
             try:
-                session = await _async_login(self.hass, username, password)
-            except MfpAuthError:
-                errors["base"] = "invalid_auth"
-            except httpx.HTTPError:
-                errors["base"] = "cannot_connect"
-            except Exception:  # pragma: no cover - defensive fallback
-                _LOGGER.exception("Unexpected error while reauthenticating MyFitnessPal")
-                errors["base"] = "unknown"
+                domain_user_id, refresh_token = await _async_login(
+                    self.hass, username, password
+                )
+            except Exception as err:  # noqa: BLE001
+                errors["base"] = _error_for(err)
             else:
-                if session.domain_user_id != entry.data[CONF_DOMAIN_USER_ID]:
+                if domain_user_id != entry.data[CONF_DOMAIN_USER_ID]:
                     errors["base"] = "wrong_account"
-                elif not session.user_token.refresh_token:
-                    errors["base"] = "no_refresh_token"
                 else:
                     return self.async_update_reload_and_abort(
                         entry,
                         data_updates={
                             CONF_USERNAME: username,
-                            CONF_REFRESH_TOKEN: session.user_token.refresh_token,
+                            CONF_REFRESH_TOKEN: refresh_token,
                         },
                     )
 

@@ -21,12 +21,14 @@
     "error": {
       "cannot_connect": "Could not connect to MyFitnessPal.",
       "invalid_auth": "The MyFitnessPal credentials were rejected.",
-      "no_refresh_token": "MyFitnessPal did not return a refresh token.",
       "wrong_account": "Please sign in with the same MyFitnessPal account.",
+      "throttled": "MyFitnessPal is limiting sign-ins right now. Try again later.",
       "unknown": "An unexpected error occurred."
     },
     "abort": {
-      "already_configured": "This MyFitnessPal account is already configured."
+      "already_configured": "This MyFitnessPal account is already configured.",
+      "reauth_successful": "Reconnected to MyFitnessPal.",
+      "single_instance_allowed": "MyFitnessPal is already set up. Only one account can be connected."
     }
   },
   "entity": {

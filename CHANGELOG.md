@@ -9,6 +9,8 @@
 - Keep each kind of data independent: a failed diary, goals or water read no longer fails the others. A read that fails keeps its last value from the same day for up to an hour, then its sensors become unavailable or unknown.
 - Save a renewed sign-in token after every update, including failed ones.
 - Close the HTTP clients when setup fails.
+- The sign-in form no longer reports an outage as wrong credentials: it says it cannot connect, and has its own message when MyFitnessPal is limiting sign-ins. The "signed in again" and "already set up" dialogs now have text, in English and Swedish.
+- A day with nothing logged now reads as zero with the full goal remaining, where it used to read unknown.
 
 ## 0.4.0
 

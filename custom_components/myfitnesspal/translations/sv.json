@@ -21,12 +21,14 @@
     "error": {
       "cannot_connect": "Kunde inte ansluta till MyFitnessPal.",
       "invalid_auth": "MyFitnessPal nekade inloggningsuppgifterna.",
-      "no_refresh_token": "MyFitnessPal skickade ingen refresh-token.",
       "wrong_account": "Logga in med samma MyFitnessPal-konto.",
+      "throttled": "MyFitnessPal begränsar inloggningar just nu. Försök igen senare.",
       "unknown": "Ett oväntat fel inträffade."
     },
     "abort": {
-      "already_configured": "Det här MyFitnessPal-kontot är redan konfigurerat."
+      "already_configured": "Det här MyFitnessPal-kontot är redan konfigurerat.",
+      "reauth_successful": "Återansluten till MyFitnessPal.",
+      "single_instance_allowed": "MyFitnessPal är redan konfigurerat. Bara ett konto kan anslutas."
     }
   },
   "entity": {

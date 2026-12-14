@@ -1,6 +1,7 @@
 """Import, manifest and strings consistency checks."""
 
 import json
+import re
 from pathlib import Path
 
 import custom_components.myfitnesspal as integration
@@ -35,3 +36,13 @@ def test_strings_cover_every_sensor_translation_key():
 def test_sensor_keys_unique():
     keys = [d.key for d in SENSORS]
     assert len(keys) == len(set(keys))
+
+
+def test_only_client_imports_the_library():
+    offenders = [
+        path.name
+        for path in PKG.glob("*.py")
+        if path.name != "client.py"
+        and re.search(r"^\s*(?:from|import)\s+mfp_api\b", path.read_text(encoding="utf-8"), re.M)
+    ]
+    assert offenders == []

@@ -2,10 +2,8 @@
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import httpx
-from mfp_api import MfpAuthError
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -13,6 +11,12 @@ from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import AbortFlow, FlowResultType
 
+from custom_components.myfitnesspal.client import (
+    MfpBadReply,
+    MfpRejected,
+    MfpThrottled,
+    MfpUnavailable,
+)
 from custom_components.myfitnesspal.const import (
     CONF_DOMAIN_USER_ID,
     CONF_REFRESH_TOKEN,
@@ -28,25 +32,19 @@ USER_ID = "example-user-id"
 TOKEN = "example-refresh-token"
 
 ERROR_CASES = [
-    pytest.param(MfpAuthError("rejected"), "invalid_auth", id="invalid_auth"),
-    pytest.param(
-        httpx.ConnectError("unreachable"), "cannot_connect", id="cannot_connect"
-    ),
+    pytest.param(MfpRejected("rejected"), "invalid_auth", id="rejected"),
+    pytest.param(MfpThrottled("slow down"), "throttled", id="throttled"),
+    pytest.param(MfpUnavailable("down"), "cannot_connect", id="unavailable"),
+    pytest.param(MfpBadReply("odd"), "cannot_connect", id="bad_reply"),
     pytest.param(RuntimeError("boom"), "unknown", id="unknown"),
 ]
 
 # Error codes the cases below produce, compared with strings.json.
-COVERED_ERRORS = {case.values[1] for case in ERROR_CASES} | {
-    "no_refresh_token",
-    "wrong_account",
-}
+COVERED_ERRORS = {case.values[1] for case in ERROR_CASES} | {"wrong_account"}
 
 
 def _session(user_id=USER_ID, refresh_token=TOKEN):
-    session = MagicMock()
-    session.domain_user_id = user_id
-    session.user_token.refresh_token = refresh_token
-    return session
+    return (user_id, refresh_token)
 
 
 @pytest.fixture(autouse=True)
@@ -153,24 +151,6 @@ async def test_user_step_errors_then_recovers(hass: HomeAssistant, exc, code):
     assert result["data"][CONF_REFRESH_TOKEN] == TOKEN
 
 
-@pytest.mark.parametrize("token", [None, ""])
-async def test_user_step_no_refresh_token_then_recovers(hass: HomeAssistant, token):
-    result = await _start_user(hass)
-    with patch(LOGIN, return_value=_session(refresh_token=token)):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], _credentials()
-        )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "no_refresh_token"}
-    assert not hass.config_entries.async_entries(DOMAIN)
-
-    with patch(LOGIN, return_value=_session()):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], _credentials()
-        )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
 # Existing entry ----------------------------------------------------------------
 
 
@@ -274,20 +254,6 @@ async def test_reauth_errors_leave_entry_unchanged(hass: HomeAssistant, exc, cod
     assert dict(entry.data) == before
 
 
-@pytest.mark.parametrize("token", [None, ""])
-async def test_reauth_no_refresh_token(hass: HomeAssistant, token):
-    entry = _existing_entry(hass)
-    before = dict(entry.data)
-    result = await _start_reauth(hass, entry)
-    with patch(LOGIN, return_value=_session(refresh_token=token)):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], _credentials()
-        )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "no_refresh_token"}
-    assert dict(entry.data) == before
-
-
 # Text coverage -----------------------------------------------------------------
 
 
@@ -306,12 +272,35 @@ def test_error_keys_match_in_both_languages():
     )
 
 
-# known defect: these abort reasons are raised but have no text in either language
 @pytest.mark.parametrize("path", ["strings.json", "translations/sv.json"])
-def test_abort_reasons_reauth_successful_and_single_instance_allowed_have_no_text(
-    path,
-):
+def test_abort_reasons_have_text(path):
     abort = _load(path)["config"]["abort"]
-    assert "reauth_successful" not in abort
-    assert "single_instance_allowed" not in abort
-    assert set(abort) == {"already_configured"}
+    assert set(abort) == {
+        "already_configured",
+        "reauth_successful",
+        "single_instance_allowed",
+    }
+    assert all(abort.values())
+
+
+def test_config_texts_have_the_same_keys_in_both_languages():
+    def keys(node, prefix=""):
+        if not isinstance(node, dict):
+            return {prefix}
+        return {k for name, child in node.items() for k in keys(child, f"{prefix}/{name}")}
+
+    assert keys(_load("strings.json")["config"]) == keys(
+        _load("translations/sv.json")["config"]
+    )
+
+
+async def test_unexpected_error_is_logged_without_the_password(
+    hass: HomeAssistant, caplog
+):
+    result = await _start_user(hass)
+    with patch(LOGIN, side_effect=RuntimeError("boom")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _credentials()
+        )
+    assert result["errors"] == {"base": "unknown"}
+    assert PASSWORD not in caplog.text
