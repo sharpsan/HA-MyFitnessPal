@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import json_bytes
 
-from custom_components.myfitnesspal import model as coord
+from custom_components.myfitnesspal import model
 from custom_components.myfitnesspal.client import MfpRejected
 from custom_components.myfitnesspal.const import (
     CONF_DOMAIN_USER_ID,
@@ -88,7 +88,7 @@ def _state(hass, suffix):
     return hass.states.get(entity_id)
 
 
-# known defect: diary attributes, recorder exclusions and goal handling --------
+# known defect: diary attributes and recorder exclusions --------------------
 
 _NUTRIENTS = (
     "energy carbohydrates protein fat fiber sugar saturated_fat "
@@ -112,12 +112,12 @@ def _invented_entry(i):
 
 def _diary_attr_bytes(count):
     raw = [_invented_entry(i) for i in range(count)]
-    totals = coord._sum_totals(raw)
+    totals = model._sum_totals(raw)
     return len(
         json_bytes(
             {
                 "date": "2026-01-01",
-                "entries": coord._normalize_entries(raw),
+                "entries": model._normalize_entries(raw),
                 "totals": totals,
                 "base_goals": totals,
                 "goals": totals,
@@ -148,7 +148,7 @@ def test_diary_sensors_exclude_nothing_from_the_recorder():
         assert cls._unrecorded_attributes == frozenset()
 
 
-# Found by the independent audit ----------------------------------------------
+# Polling after a refusal -------------------------------------------------
 
 
 async def test_polling_stops_after_an_auth_failure(hass, setup):

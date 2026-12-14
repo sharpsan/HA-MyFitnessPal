@@ -3,7 +3,11 @@
 ## Unreleased
 
 - This project now continues separately from the original HA-MyFitnessPal, starting from its 0.4.0 release. Documentation and issue links point to `sharpsan/HA-MyFitnessPal`; HACS users add that URL as the custom repository.
-- Read the food and exercise diaries in one request, so a normal update makes three requests to MyFitnessPal where it made four.
+- Read the food and exercise diaries in one request, so a normal update makes three requests to MyFitnessPal where it made four (plus two to renew the sign-in about once an hour, as before).
+- When MyFitnessPal does not answer at all, wait 14 minutes before asking again, even while Home Assistant retries the setup every minute or so.
+- A "too many requests" or "forbidden" answer from the water host pauses only the water reading; a refusal from that host alone no longer asks for a new sign-in.
+- Declare the minimum Home Assistant version, 2025.3.0, so HACS refuses older installations instead of failing at start-up.
+- The water sensor is unavailable, not unknown, when its reading fails and no recent value is kept.
 - Stop asking for a new sign-in when MyFitnessPal is merely unreachable. Only a refused token or refused credentials start reauthentication; outages, timeouts and server errors are retried at the next update.
 - Wait at least an hour, and as long as MyFitnessPal asks for up to a day, after it answers "too many requests" or "forbidden". No request is made during the wait, and the sensors are unavailable until it ends.
 - Keep each kind of data independent: a failed diary, goals or water read no longer fails the others. A read that fails keeps its last value from the same day for up to an hour, then its sensors become unavailable or unknown.

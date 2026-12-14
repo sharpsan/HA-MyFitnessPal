@@ -46,3 +46,18 @@ def test_only_client_imports_the_library():
         and re.search(r"^\s*(?:from|import)\s+mfp_api\b", path.read_text(encoding="utf-8"), re.M)
     ]
     assert offenders == []
+
+
+def _paths(node, prefix=()):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from _paths(value, (*prefix, key))
+    else:
+        yield prefix
+
+
+def test_entity_translations_match_strings():
+    strings = set(_paths(_load("strings.json")["entity"]))
+    swedish = set(_paths(_load("translations/sv.json")["entity"]))
+    assert strings - swedish == set()
+    assert swedish - strings == set()

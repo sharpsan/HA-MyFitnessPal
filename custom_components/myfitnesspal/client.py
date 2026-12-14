@@ -42,6 +42,10 @@ _AUTHORIZE_REFUSED = frozenset({"access_denied", "invalid_grant"})
 class MfpError(Exception):
     """Base class for everything this module raises."""
 
+    # True when the failure came from signing in or renewing the token, so
+    # the next read would only run into it again.
+    sign_in = False
+
 
 class MfpRejected(MfpError):
     """The account refused us: the credentials or the refresh token."""
@@ -133,7 +137,9 @@ def _guard() -> Iterator[None]:
         raise
     except MfpAuthError as err:
         # The library's text embeds the reply body, so do not chain it.
-        raise _from_auth_error(err) from None
+        mapped = _from_auth_error(err)
+        mapped.sign_in = True
+        raise mapped from None
     except MfpApiError as err:
         raise _from_status(
             err.response.status_code, err.response.headers.get("Retry-After")

@@ -127,6 +127,8 @@ See [`examples/lovelace-ha-myfitnesspal-card.yaml`](examples/lovelace-ha-myfitne
 
 ## Installation
 
+Requires Home Assistant 2025.3.0 or newer.
+
 ### HACS
 
 1. Open **HACS → Integrations**.

@@ -51,6 +51,10 @@ STALE_AFTER = timedelta(hours=1)
 THROTTLE_MIN_PAUSE = timedelta(hours=1)
 THROTTLE_MAX_PAUSE = timedelta(hours=24)
 
+# After an update in which nothing answered, wait this long before asking
+# again, however often setup is retried in the meantime.
+OUTAGE_PAUSE = DEFAULT_UPDATE_INTERVAL - timedelta(minutes=1)
+
 _ERROR_KINDS: tuple[tuple[type[MfpError], str], ...] = (
     (MfpRejected, "rejected"),
     (MfpThrottled, "throttled"),
@@ -138,12 +142,14 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                 raise UpdateFailed(f"Could not start the MyFitnessPal client: {err}") from err
 
     def _read(
-        self, target_date: date
+        self, target_date: date, skip: frozenset[str]
     ) -> tuple[dict[str, Any], dict[str, MfpError | None], str | None]:
         """Ask each source once. Runs in the executor.
 
-        One failure never stops the others, except a refusal or a request to
-        slow down: after either, nothing more is asked.
+        One failure never stops the others, with three exceptions, after
+        which nothing more is asked in that update: a refusal, a request to
+        slow down, and a failure to renew the sign-in (the next read would
+        only repeat it).
         """
         client = self._client
         if client is None:
@@ -158,23 +164,32 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         errors: dict[str, MfpError | None] = {}
         stop = False
         for name in SOURCES:
-            if stop:
+            if stop or name in skip:
                 errors[name] = None
                 continue
             try:
                 values[name] = calls[name]()
             except MfpError as err:
                 errors[name] = err
-                stop = isinstance(err, (MfpRejected, MfpThrottled))
+                stop = isinstance(err, (MfpRejected, MfpThrottled)) or err.sign_in
         return values, errors, client.refresh_token
 
     @property
     def _pauses(self) -> dict[str, datetime]:
-        """Return when each entry may ask again after being told to slow down.
+        """Return the times before which nothing, or no water, may be asked.
 
         Kept outside the coordinator, so a setup that is retried still waits.
         """
         return self.hass.data.setdefault(DOMAIN, {}).setdefault("paused_until", {})
+
+    def _is_paused(self, key: str, now: datetime) -> bool:
+        until = self._pauses.get(key)
+        if until is None:
+            return False
+        if now < until:
+            return True
+        del self._pauses[key]
+        return False
 
     def _save_token(self, refresh_token: str | None) -> None:
         """Store a rotated refresh token, whatever else happened."""
@@ -198,33 +213,35 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
 
     async def _async_update_data(self) -> MyFitnessPalData:
         now = dt_util.utcnow()
-        paused_until = self._pauses.get(self.entry.entry_id)
-        if paused_until is not None:
-            if now < paused_until:
-                raise UpdateFailed(
-                    "Waiting after MyFitnessPal asked for fewer requests"
-                )
-            del self._pauses[self.entry.entry_id]
+        all_key = self.entry.entry_id
+        water_key = f"{all_key}:water"
+        if self._is_paused(all_key, now):
+            raise UpdateFailed("Waiting before asking MyFitnessPal again")
+        # Water comes from a different host with its own limits: when only
+        # that host says to slow down, only water waits.
+        water_paused = self._is_paused(water_key, now)
 
         target_date = dt_util.now().date()
         values, errors, refresh_token = await self.hass.async_add_executor_job(
-            self._read, target_date
+            self._read, target_date, frozenset({"water"} if water_paused else ())
         )
         self._save_token(refresh_token)
 
-        for err in errors.values():
-            if isinstance(err, MfpRejected):
+        # The diary and goals reads prove whether the sign-in still holds; a
+        # refusal from the water host alone does not.
+        for name, err in errors.items():
+            if isinstance(err, MfpRejected) and name != "water":
                 raise ConfigEntryAuthFailed("MyFitnessPal refused the sign-in") from err
-        for err in errors.values():
+        for name, err in errors.items():
             if isinstance(err, MfpThrottled):
                 pause = timedelta(seconds=err.retry_after or 0)
                 pause = min(max(pause, THROTTLE_MIN_PAUSE), THROTTLE_MAX_PAUSE)
-                self._pauses[self.entry.entry_id] = now + pause
+                self._pauses[water_key if name == "water" else all_key] = now + pause
                 _LOGGER.warning(
-                    "MyFitnessPal asked for fewer requests; waiting %d minutes",
+                    "MyFitnessPal asked for fewer %s requests; waiting %d minutes",
+                    "water" if name == "water" else "diary and goals",
                     pause.total_seconds() // 60,
                 )
-                break
 
         parsed: dict[str, Any] = {}
         sources: dict[str, SourceStatus] = {}
@@ -241,6 +258,8 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                     ValueError,
                 ):
                     kind = "bad_reply"
+            elif name == "water" and water_paused:
+                kind = "throttled"
             else:
                 kind = _error_kind(errors.get(name))
 
@@ -262,6 +281,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                 )
 
         if not any(status.ok for status in sources.values()):
+            self._pauses.setdefault(all_key, now + OUTAGE_PAUSE)
             raise UpdateFailed(
                 "MyFitnessPal did not answer: "
                 + ", ".join(f"{name} {sources[name].error}" for name in SOURCES)

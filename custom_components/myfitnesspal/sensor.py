@@ -275,6 +275,11 @@ class MyFitnessPalWaterSensor(MyFitnessPalEntity):
         self._attr_unique_id = f"{coordinator.domain_user_id}_water"
 
     @property
+    def available(self) -> bool:
+        """Return False when the water read failed and nothing is kept."""
+        return super().available and _has_source(self.coordinator, "water")
+
+    @property
     def native_value(self) -> float | None:
         """Return today's water intake in milliliters."""
         return self.coordinator.data.water_ml

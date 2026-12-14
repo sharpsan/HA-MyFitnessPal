@@ -285,6 +285,7 @@ def test_http_status_classes(read, status, headers, expected, retry_after):
         call(c)
     c.close()
     assert type(err.value) is expected
+    assert err.value.sign_in is False
     if expected is MfpThrottled:
         assert err.value.retry_after == retry_after
     assert BODY_SECRET not in str(err.value)
@@ -306,9 +307,10 @@ def test_401_is_retried_once_after_a_refresh_then_rejected(read):
 def test_transport_error_is_unavailable(read):
     path, call = READS[read]
     c = make(Server(**{path: httpx.ConnectTimeout("slow")}))
-    with pytest.raises(MfpUnavailable):
+    with pytest.raises(MfpUnavailable) as err:
         call(c)
     c.close()
+    assert err.value.sign_in is False
 
 
 def test_transport_error_while_refreshing_is_unavailable():
@@ -385,6 +387,7 @@ def test_auth_error_forms(monkeypatch, message, expected):
         c.diary(DAY)
     c.close()
     assert type(err.value) is expected
+    assert err.value.sign_in is True
     assert SECRET not in str(err.value)
     assert BODY_SECRET not in str(err.value)
     assert err.value.__cause__ is None
@@ -409,6 +412,7 @@ def test_refresh_failure_through_the_real_library(status, expected):
         c.diary(DAY)
     c.close()
     assert type(err.value) is expected
+    assert err.value.sign_in is True
     assert SECRET not in str(err.value)
     assert BODY_SECRET not in str(err.value)
     assert err.value.__cause__ is None

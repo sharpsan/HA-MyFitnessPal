@@ -10,6 +10,14 @@ All requests go through one module, `custom_components/myfitnesspal/client.py`. 
 
 A normal update makes three requests: one diary read (food and exercise together), one goals read and one water read.
 
+Signing in costs requests too. The access token lasts about an hour, so at start-up and roughly once an hour the first read is preceded by two requests to the sign-in server (a client token and a token renewal). A read answered with 401 is retried once after a renewal; there is no other retry.
+
+When things go wrong the integration asks less, not more:
+
+- After "too many requests" or "forbidden" from the diary or goals, nothing is asked for at least an hour, and as long as MyFitnessPal says, up to a day. From the water host, only water waits.
+- When nothing answers at all, nothing is asked for the next 14 minutes, however often Home Assistant retries the setup.
+- When renewing the sign-in fails, the rest of that update's reads are skipped, because each would only repeat the failed renewal.
+
 ### Food diary
 
 `GET /v2/diary` with `types=food_entry,exercise_entry`, the same path and fields the upstream client's `get_food_diary` and `get_exercise_diary` use, combined into one request.
