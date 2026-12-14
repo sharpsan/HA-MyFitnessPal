@@ -64,7 +64,7 @@ The **Exercise diary** sensor exposes today's normalized real exercise entries s
 
 Cardio entries can include duration, calories, start time, METS and optional heart-rate values. Tested strength entries include sets, reps per set, total reps and weight. Strength weight is normalized internally to kilograms while the raw MyFitnessPal value/unit is preserved in the diary metadata. In the tested account MyFitnessPal returned strength weight in pounds even though the app was configured metrically.
 
-Exercise polling adds one additional MyFitnessPal diary request per coordinator update. It is fail-soft: if the exercise endpoint fails while the nutrition endpoints still work, the nutrition entities continue updating and the exercise entities become unavailable instead of reporting false zero values.
+Exercise entries arrive in the same request as the food diary, so they add no MyFitnessPal traffic. If that request fails, the nutrition and exercise entities keep their last values from the same day for up to an hour and then become unavailable instead of reporting false zero values.
 
 ## Languages
 

@@ -3,6 +3,12 @@
 ## Unreleased
 
 - This project now continues separately from the original HA-MyFitnessPal, starting from its 0.4.0 release. Documentation and issue links point to `sharpsan/HA-MyFitnessPal`; HACS users add that URL as the custom repository.
+- Read the food and exercise diaries in one request, so a normal update makes three requests to MyFitnessPal where it made four.
+- Stop asking for a new sign-in when MyFitnessPal is merely unreachable. Only a refused token or refused credentials start reauthentication; outages, timeouts and server errors are retried at the next update.
+- Wait at least an hour, and as long as MyFitnessPal asks for up to a day, after it answers "too many requests" or "forbidden". No request is made during the wait, and the sensors are unavailable until it ends.
+- Keep each kind of data independent: a failed diary, goals or water read no longer fails the others. A read that fails keeps its last value from the same day for up to an hour, then its sensors become unavailable or unknown.
+- Save a renewed sign-in token after every update, including failed ones.
+- Close the HTTP clients when setup fails.
 
 ## 0.4.0
 

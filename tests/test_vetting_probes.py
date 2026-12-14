@@ -2,25 +2,24 @@
 
 Each test reproduces one known defect and asserts the CURRENT behavior.
 When a defect is fixed its probe must fail; flip or delete it in the same
-change. All data is invented; nothing touches the network (the
-mfp_api probes use httpx.MockTransport).
+change. All data is invented; nothing touches the network (the login
+probe uses httpx.MockTransport).
 """
 
-import json
-import time
 from unittest.mock import MagicMock, patch
 
 import httpx
-from mfp_api import MfpApiError, MfpAuth, MfpAuthError, MfpClient, MfpSession, TokenInfo
+from mfp_api import MfpAuth, MfpAuthError
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import json_bytes
 
 from custom_components.myfitnesspal import model as coord
+from custom_components.myfitnesspal.client import MfpRejected
 from custom_components.myfitnesspal.const import (
     CONF_DOMAIN_USER_ID,
     CONF_REFRESH_TOKEN,
@@ -31,28 +30,22 @@ USER = "example-user-id"
 OLD_TOKEN = "example-refresh-token"
 
 
-def _client(**overrides):
+def _client(food=None, goals=None):
     client = MagicMock()
-    client.get_food_diary.return_value = [
-        {
-            "id": "f1",
-            "meal_name": "Breakfast",
-            "food": {"description": "Example Oatmeal"},
-            "nutritional_contents": {"energy": {"value": 300}},
-        }
-    ]
-    client.get_goals.return_value = {"default_goal": {"energy": 2000}}
-    client.get_water.return_value = 500.0
-    client.get_exercise_diary.return_value = []
-    client._session.user_token.refresh_token = OLD_TOKEN
-    for name, value in overrides.items():
-        getattr(client, name).configure_mock(**value)
+    if food is None:
+        food = [
+            {
+                "id": "f1",
+                "meal_name": "Breakfast",
+                "food": {"description": "Example Oatmeal"},
+                "nutritional_contents": {"energy": {"value": 300}},
+            }
+        ]
+    client.diary.return_value = (food, [])
+    client.goals.return_value = goals or {"default_goal": {"energy": 2000}}
+    client.water_ml.return_value = 500.0
+    client.refresh_token = OLD_TOKEN
     return client
-
-
-def _api_error(status):
-    request = httpx.Request("GET", "https://example.invalid/")
-    return MfpApiError(httpx.Response(status, request=request))
 
 
 @pytest.fixture
@@ -73,9 +66,8 @@ def setup(hass: HomeAssistant):
         entry.add_to_hass(hass)
         hass.config.components.add("frontend")
         for target, kwargs in (
-            ("custom_components.myfitnesspal.coordinator.MfpAuth", {}),
             (
-                "custom_components.myfitnesspal.coordinator.MfpClient",
+                "custom_components.myfitnesspal.coordinator.Client",
                 {"return_value": client},
             ),
             ("custom_components.myfitnesspal.async_setup", {"return_value": True}),
@@ -103,7 +95,7 @@ def _state(hass, suffix):
 
 
 async def test_empty_day_is_unknown_not_zero(hass, setup):
-    client = _client(get_food_diary={"return_value": []})
+    client = _client(food=[])
     entry = await setup(client)
     assert entry.state is ConfigEntryState.LOADED
 
@@ -112,106 +104,6 @@ async def test_empty_day_is_unknown_not_zero(hass, setup):
     assert calories.attributes["goal"] == 2000.0
     assert "remaining" not in calories.attributes
     assert _state(hass, "diary").attributes["remaining"] == {}
-
-
-# known defect: an identity-server outage is treated as an auth failure --------
-
-
-def test_client_raises_auth_error_when_identity_server_is_down():
-    """mfp_api reports a 503 from the token endpoint as an auth error."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if b"client_credentials" in request.content:
-            return httpx.Response(200, json={"access_token": "x", "expires_in": 3600})
-        return httpx.Response(503, text="unavailable")
-
-    auth = MfpAuth(
-        httpx.Client(
-            transport=httpx.MockTransport(handler), base_url="https://example.invalid"
-        )
-    )
-    session = MfpSession(
-        user_token=TokenInfo(
-            access_token="", refresh_token=OLD_TOKEN, id_token=None, expires_at=0
-        ),
-        domain_user_id=USER,
-    )
-    with pytest.raises(MfpAuthError, match="503"):
-        auth.refresh(session)
-
-
-async def test_outage_during_refresh_starts_reauth(hass, setup):
-    client = _client()
-    entry = await setup(client)
-    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-
-    client.get_food_diary.side_effect = MfpAuthError(
-        "refresh_token exchange failed: 503 unavailable"
-    )
-    await entry.runtime_data.async_refresh()
-    await hass.async_block_till_done()
-
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert [f["context"]["source"] for f in flows] == [SOURCE_REAUTH]
-
-
-# known defect: a rotated token is lost when a later request fails -------------
-
-
-async def test_rotated_token_is_not_saved_when_a_later_request_fails(hass, setup):
-    client = _client()
-    entry = await setup(client)
-
-    client._session.user_token.refresh_token = "rotated-token"
-    client.get_goals.side_effect = _api_error(500)
-    await entry.runtime_data.async_refresh()
-    await hass.async_block_till_done()
-
-    assert entry.runtime_data.last_update_success is False
-    assert entry.data[CONF_REFRESH_TOKEN] == OLD_TOKEN
-
-
-# known defect: a malformed water or goals reply fails the whole update --------
-
-
-def _real_client(handler):
-    session = MfpSession(
-        user_token=TokenInfo(
-            access_token="x",
-            refresh_token=OLD_TOKEN,
-            id_token=None,
-            expires_at=time.time() + 3600,
-        ),
-        domain_user_id=USER,
-    )
-    http = httpx.Client(transport=httpx.MockTransport(handler))
-    return MfpClient(session, MagicMock(), http)
-
-
-def test_client_water_read_raises_value_error_on_html():
-    client = _real_client(lambda r: httpx.Response(200, text="<html>Log in</html>"))
-    with pytest.raises(ValueError) as err:
-        client.get_water("2026-01-01")
-    assert not isinstance(err.value, (MfpApiError, httpx.HTTPError))
-
-
-def test_client_goals_read_raises_index_error_when_empty():
-    client = _real_client(lambda r: httpx.Response(200, json={"items": []}))
-    with pytest.raises(IndexError):
-        client.get_goals()
-
-
-async def test_non_json_water_reply_fails_the_whole_update(hass, setup):
-    client = _client()
-    entry = await setup(client)
-    assert _state(hass, "calories").state == "300.0"
-
-    client.get_water.side_effect = json.JSONDecodeError("Expecting value", "<html>", 0)
-    await entry.runtime_data.async_refresh()
-    await hass.async_block_till_done()
-
-    assert entry.runtime_data.last_update_success is False
-    assert _state(hass, "calories").state == "unavailable"
 
 
 # known defect: percentage and assign-value guesses in goal parsing ------------
@@ -226,17 +118,6 @@ def test_percentage_guess():
 def test_unrecognized_assign_value_counts_as_on():
     assert coord._assigns_exercise_energy({"assign_exercise_energy": "anything"})
     assert not coord._assigns_exercise_energy({})
-
-
-# known defect: a failed setup never closes the client -------------------------
-
-
-async def test_failed_setup_never_closes_the_client(hass, setup):
-    client = _client(get_food_diary={"side_effect": _api_error(500)})
-    entry = await setup(client)
-
-    assert entry.state is ConfigEntryState.SETUP_RETRY
-    client.close.assert_not_called()
 
 
 # known defect: diary attributes, recorder exclusions and goal handling --------
@@ -320,39 +201,13 @@ def test_goal_settings_leak_into_goals_as_nutrients():
     }
 
 
-async def test_exercise_failure_silently_drops_the_goal_adjustment(hass, setup):
-    client = _client(
-        get_goals={
-            "return_value": {
-                "default_goal": {"energy": 2000, "assign_exercise_energy": True}
-            }
-        },
-        get_exercise_diary={
-            "return_value": [
-                {"id": "e1", "energy": {"value": 400}, "exercise": {"type": "cardio"}}
-            ]
-        },
-    )
-    entry = await setup(client)
-    assert _state(hass, "calories").attributes["goal"] == 2400.0
-
-    client.get_exercise_diary.side_effect = _api_error(503)
-    await entry.runtime_data.async_refresh()
-    await hass.async_block_till_done()
-
-    calories = _state(hass, "calories")
-    assert calories.state == "300.0"  # still available
-    assert calories.attributes["goal"] == 2000.0  # adjustment gone, unflagged
-    assert calories.attributes["remaining"] == 1700.0
-
-
 async def test_polling_stops_after_an_auth_failure(hass, setup):
     client = _client()
     entry = await setup(client)
     coordinator = entry.runtime_data
     assert coordinator._unsub_refresh is not None
 
-    client.get_food_diary.side_effect = MfpAuthError("refresh failed: 503")
+    client.diary.side_effect = MfpRejected("refused")
     await coordinator.async_refresh()
     await hass.async_block_till_done()
     assert coordinator._unsub_refresh is None

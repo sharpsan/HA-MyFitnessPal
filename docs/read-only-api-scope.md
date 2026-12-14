@@ -6,9 +6,13 @@ The integration currently depends on [`Rift-Walker/mfp-api`](https://github.com/
 
 ## Implemented
 
+All requests go through one module, `custom_components/myfitnesspal/client.py`. No other module imports the upstream client, and that module contains no write call.
+
+A normal update makes three requests: one diary read (food and exercise together), one goals read and one water read.
+
 ### Food diary
 
-`MfpClient.get_food_diary(date)`
+`GET /v2/diary` with `types=food_entry,exercise_entry`, the same path and fields the upstream client's `get_food_diary` and `get_exercise_diary` use, combined into one request.
 
 Used for:
 
@@ -18,11 +22,11 @@ Used for:
 - per-entry nutrient contents
 - today's aggregated nutrient totals
 
-One diary request is made per coordinator update.
+One diary request is made per coordinator update. It also carries the exercise diary.
 
 ### Nutrient goals
 
-`MfpClient.get_goals()`
+`GET /v2/nutrient-goals`, as the upstream client's `get_goals` does.
 
 Used for:
 
@@ -46,9 +50,7 @@ One water request is made per coordinator update.
 
 ### Exercise diary
 
-`MfpClient.get_exercise_diary(date)`
-
-Exercise diary support is implemented as an additional read-only request per coordinator update.
+Exercise entries arrive in the same diary request as the food entries; there is no separate exercise request.
 
 Live testing confirmed three distinct kinds of exercise data:
 
@@ -73,7 +75,7 @@ Home Assistant representation:
 - Exercise diary sensor whose state is the number of real exercise entries and whose attributes contain normalized exercise entries plus separate calorie-adjustment metadata
 - `goal_adjustment_calories` metadata exposing the combined real-exercise/partner value used for effective-goal calculation
 
-Exercise retrieval is fail-soft. If that endpoint fails while food/nutrition still succeeds, the nutrition entities keep updating and the exercise entities become unavailable rather than reporting false zero values.
+Food and exercise succeed or fail together. If the diary read fails, the nutrition and exercise entities keep their last values from the same day for up to an hour and then become unavailable rather than reporting false zero values.
 
 #### Strength-entry normalization
 

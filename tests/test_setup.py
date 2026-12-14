@@ -1,4 +1,4 @@
-"""Config-entry setup with the mfp_api client fully mocked."""
+"""Config-entry setup with the client fully mocked."""
 
 from unittest.mock import MagicMock, patch
 
@@ -18,7 +18,7 @@ from custom_components.myfitnesspal.sensor import PRIMARY_SENSORS
 
 def _mock_client():
     client = MagicMock()
-    client.get_food_diary.return_value = [
+    food = [
         {
             "id": "f1",
             "meal_name": "Breakfast",
@@ -30,10 +30,10 @@ def _mock_client():
             },
         }
     ]
-    client.get_goals.return_value = {"default_goal": {"energy": 2000}}
-    client.get_water.return_value = {"value": 500}
-    client.get_exercise_diary.return_value = []
-    client._session.user_token.refresh_token = "example-refresh-token"
+    client.diary.return_value = (food, [])
+    client.goals.return_value = {"default_goal": {"energy": 2000}}
+    client.water_ml.return_value = 500.0
+    client.refresh_token = "example-refresh-token"
     return client
 
 
@@ -52,9 +52,8 @@ async def test_setup_creates_sensors(hass: HomeAssistant):
     hass.config.components.add("frontend")
 
     with (
-        patch("custom_components.myfitnesspal.coordinator.MfpAuth"),
         patch(
-            "custom_components.myfitnesspal.coordinator.MfpClient",
+            "custom_components.myfitnesspal.coordinator.Client",
             return_value=_mock_client(),
         ),
         patch("custom_components.myfitnesspal.async_setup", return_value=True),

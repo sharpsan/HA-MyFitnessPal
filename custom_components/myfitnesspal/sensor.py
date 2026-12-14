@@ -206,6 +206,12 @@ class MyFitnessPalEntity(CoordinatorEntity[MyFitnessPalCoordinator], SensorEntit
         )
 
 
+def _has_source(coordinator: MyFitnessPalCoordinator, name: str) -> bool:
+    """Return whether a read has a value to show, fresh or briefly kept."""
+    status = coordinator.data.sources.get(name)
+    return status is not None and status.has_value
+
+
 class MyFitnessPalNutrientSensor(MyFitnessPalEntity):
     """Daily nutrient total sensor."""
 
@@ -219,6 +225,11 @@ class MyFitnessPalNutrientSensor(MyFitnessPalEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.domain_user_id}_{description.key}"
+
+    @property
+    def available(self) -> bool:
+        """Return False when the diary could not be read."""
+        return super().available and _has_source(self.coordinator, "diary")
 
     @property
     def native_value(self) -> float | None:
@@ -280,6 +291,11 @@ class MyFitnessPalDiarySensor(MyFitnessPalEntity):
     def __init__(self, coordinator: MyFitnessPalCoordinator) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.domain_user_id}_diary"
+
+    @property
+    def available(self) -> bool:
+        """Return False when the diary could not be read."""
+        return super().available and _has_source(self.coordinator, "diary")
 
     @property
     def native_value(self) -> int:
