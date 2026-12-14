@@ -1,8 +1,6 @@
-"""Probes that pin down what the integration does today, bugs included.
+"""Scheduled polling stops once MyFitnessPal refuses the sign-in.
 
-Each test reproduces one known defect and asserts the CURRENT behavior.
-When a defect is fixed its probe must fail; flip or delete it in the same
-change. All data is invented; nothing touches the network.
+All data is invented; nothing touches the network.
 """
 
 from datetime import timedelta
