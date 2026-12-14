@@ -20,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import json_bytes
 
-from custom_components.myfitnesspal import coordinator as coord
+from custom_components.myfitnesspal import model as coord
 from custom_components.myfitnesspal.const import (
     CONF_DOMAIN_USER_ID,
     CONF_REFRESH_TOKEN,

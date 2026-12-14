@@ -1,10 +1,10 @@
-"""Unit tests for the pure helpers in coordinator.py (synthetic data)."""
+"""Unit tests for the pure helpers in model.py (synthetic data)."""
 
 from datetime import date
 
 import pytest
 
-from custom_components.myfitnesspal import coordinator as c
+from custom_components.myfitnesspal import model as c
 
 # 2031-03-03 is a Monday.
 MONDAY = date(2031, 3, 3)
