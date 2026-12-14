@@ -19,7 +19,8 @@ Read-only Home Assistant integration for MyFitnessPal, providing today's nutriti
 - Exposes a normalized nutrition diary sensor with individual food entries, serving information, nutrients, totals, goals and water intake.
 - Normalizes cardio and strength exercise entries without counting Garmin Connect calorie-adjustment entries as workouts.
 - Bundles a first-party Lovelace dashboard card.
-- Polls every 15 minutes.
+- Polls every 15 minutes by default; the interval and a slower overnight schedule are options (see [Options](#options)).
+- A Refresh button that reads the diary and goals on demand.
 - English base strings and a complete Swedish Home Assistant translation.
 - Password is used only during initial login or reauthentication and is not stored by the integration.
 - Refresh-token authentication is used for subsequent updates.
@@ -67,6 +68,21 @@ The **Exercise diary** sensor exposes today's normalized real exercise entries s
 Cardio entries can include duration, calories, start time, METS and optional heart-rate values. Tested strength entries include sets, reps per set, total reps and weight. Strength weight is normalized internally to kilograms while the raw MyFitnessPal value/unit is preserved in the diary metadata. In the tested account MyFitnessPal returned strength weight in pounds even though the app was configured metrically.
 
 Exercise entries arrive in the same request as the food diary, so they add no MyFitnessPal traffic. If that request fails, the nutrition and exercise entities keep their last values from the same day for up to an hour and then become unavailable instead of reporting false zero values.
+
+## Options
+
+Open the integration in **Settings → Devices & services**, then **Configure**.
+
+- **Minutes between updates**: 15, 30 or 60. The default is 15, which is also the fastest the integration will ever ask MyFitnessPal; a hand-edited value outside these three is ignored in favor of 15.
+- **Update hourly from 00:00 to 06:00**: on by default. Between midnight and 06:00 in Home Assistant's time zone, updates happen once an hour instead of at the interval above. The first daytime update comes at 06:00 or within one interval after it, not up to an hour later. If the interval is already 60 minutes this changes nothing.
+
+Changing an option does not reload the integration and does not ask MyFitnessPal anything: the new values apply from the next scheduled update.
+
+Shortly after midnight (00:00:30, Home Assistant's time zone) one update is requested, so yesterday's totals stop showing as today's. It follows the same waits as any other update.
+
+## Refresh button
+
+The **Refresh** button reads the diary, the water and the goals now, which is the quickest way to see a change you just made in MyFitnessPal, including a changed goal. It can be used once a minute at most; pressing sooner shows an error and asks MyFitnessPal nothing. While the integration is waiting after MyFitnessPal asked it to slow down, or after it didn't answer, the button shows an error saying when updates resume and asks nothing. The button stays available when the last update failed.
 
 ## Languages
 

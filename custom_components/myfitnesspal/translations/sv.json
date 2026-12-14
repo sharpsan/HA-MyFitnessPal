@@ -31,7 +31,26 @@
       "single_instance_allowed": "MyFitnessPal är redan konfigurerat. Bara ett konto kan anslutas."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Alternativ för MyFitnessPal",
+        "description": "MyFitnessPal tillfrågas aldrig oftare än var 15:e minut. Ändringar gäller från nästa uppdatering.",
+        "data": {
+          "update_interval": "Minuter mellan uppdateringar",
+          "slower_overnight": "Uppdatera varje timme kl. 00:00–06:00"
+        },
+        "data_description": {
+          "update_interval": "Hur ofta dagens dagbok och vatten läses: 15, 30 eller 60 minuter.",
+          "slower_overnight": "Mellan midnatt och 06:00 (Home Assistants tidszon) uppdateras det varje timme, därefter gäller intervallet ovan igen."
+        }
+      }
+    }
+  },
   "entity": {
+    "button": {
+      "refresh": {"name": "Uppdatera"}
+    },
     "sensor": {
       "calories": {"name": "Kalorier"},
       "carbohydrates": {"name": "Kolhydrater"},

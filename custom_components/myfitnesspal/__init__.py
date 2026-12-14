@@ -9,11 +9,13 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
 
+from .const import MIDNIGHT_REFRESH_AT
 from .coordinator import MyFitnessPalCoordinator
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 
 _FRONTEND_URL = "/myfitnesspal_static"
 _FRONTEND_PATH = Path(__file__).parent / "frontend"
@@ -45,6 +47,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise
 
     entry.runtime_data = coordinator
+
+    async def _options_changed(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        # No reload and no request: the new interval applies from the next
+        # scheduled update.
+        coordinator.apply_options()
+
+    async def _midnight(_now) -> None:
+        # The normal refresh request, so any wait still applies.
+        await coordinator.async_request_refresh()
+
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
+    entry.async_on_unload(
+        async_track_time_change(
+            hass,
+            _midnight,
+            hour=MIDNIGHT_REFRESH_AT.hour,
+            minute=MIDNIGHT_REFRESH_AT.minute,
+            second=MIDNIGHT_REFRESH_AT.second,
+        )
+    )
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except Exception:

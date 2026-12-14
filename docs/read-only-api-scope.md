@@ -8,9 +8,11 @@ The integration currently depends on [`Rift-Walker/mfp-api`](https://github.com/
 
 All requests go through one module, `custom_components/myfitnesspal/client.py`. No other module imports the upstream client, and that module contains no write call.
 
-A normal update makes two requests: one diary read (food and exercise together) and one water read. The goals are read at start and then at most every six hours, which adds a third request to those updates.
+A normal update, by default every 15 minutes (the options allow 30 or 60, and hourly from 00:00 to 06:00), makes two requests: one diary read (food and exercise together) and one water read. The goals are read at start and then at most every six hours, which adds a third request to those updates.
 
 Signing in costs requests too. The access token lasts about an hour, so at start-up and roughly once an hour the first read is preceded by two requests to the sign-in server (a client token and a token renewal). A read answered with 401 is retried once after a renewal; there is no other retry.
+
+Two things add an update to the schedule, both through the coordinator's normal refresh request and so subject to the waits below: one at 00:00:30 local time each day, and the Refresh button, which also reads the goals and works once a minute at most. Neither makes a request while a wait is on.
 
 When things go wrong the integration asks less, not more:
 
@@ -139,7 +141,7 @@ If weight support is ever added, a likely Home Assistant representation would be
 
 `MfpClient.get_report(start_date, end_date)`
 
-There is no dedicated server-side report endpoint. The upstream helper performs one food-diary request per day and aggregates the results client-side. Because that can multiply API traffic quickly, HA-MyFitnessPal does not call it from the normal 15-minute coordinator.
+There is no dedicated server-side report endpoint. The upstream helper performs one food-diary request per day and aggregates the results client-side. Because that can multiply API traffic quickly, HA-MyFitnessPal does not call it from the normal coordinator update.
 
 Any future history feature should use a separate, lower-frequency update path or local Home Assistant statistics rather than repeatedly re-fetching long date ranges.
 

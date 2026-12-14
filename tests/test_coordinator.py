@@ -10,7 +10,6 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.myfitnesspal.coordinator import OUTAGE_PAUSE
 from custom_components.myfitnesspal.client import (
     MfpBadReply,
     MfpRejected,
@@ -22,6 +21,7 @@ from custom_components.myfitnesspal.const import (
     CONF_REFRESH_TOKEN,
     DOMAIN,
 )
+from custom_components.myfitnesspal.coordinator import OUTAGE_PAUSE
 from custom_components.myfitnesspal.model import SENSOR_NUTRIENT_KEYS
 
 USER = "example-user-id"
@@ -60,8 +60,16 @@ def setup(hass: HomeAssistant, freezer):
     """Return a function that sets the entry up against a given fake client."""
     patches = []
 
-    async def _setup(client=None, *, factory=None, start=START):
-        await hass.config.async_set_time_zone("UTC")
+    async def _setup(
+        client=None,
+        *,
+        factory=None,
+        start=START,
+        tz="UTC",
+        options=None,
+        midnight=False,
+    ):
+        await hass.config.async_set_time_zone(tz)
         freezer.move_to(start)
         client = client or _client()
         factory = factory or MagicMock(return_value=client)
@@ -73,12 +81,22 @@ def setup(hass: HomeAssistant, freezer):
                 CONF_DOMAIN_USER_ID: USER,
                 CONF_REFRESH_TOKEN: OLD_TOKEN,
             },
+            options=options or {},
         )
         entry.add_to_hass(hass)
         hass.config.components.add("frontend")
         for target, kwargs in (
             ("custom_components.myfitnesspal.coordinator.Client", {"new": factory}),
             ("custom_components.myfitnesspal.async_setup", {"return_value": True}),
+        ) + (
+            ()
+            if midnight
+            else (
+                (
+                    "custom_components.myfitnesspal.async_track_time_change",
+                    {"return_value": lambda: None},
+                ),
+            )
         ):
             p = patch(target, **kwargs)
             p.start()

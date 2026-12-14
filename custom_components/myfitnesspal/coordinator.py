@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import logging
@@ -10,7 +11,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -25,8 +26,17 @@ from .client import (
 from .const import (
     CONF_DOMAIN_USER_ID,
     CONF_REFRESH_TOKEN,
+    CONF_SLOWER_OVERNIGHT,
+    CONF_UPDATE_INTERVAL,
+    DEFAULT_SLOWER_OVERNIGHT,
     DEFAULT_UPDATE_INTERVAL,
+    DEFAULT_UPDATE_MINUTES,
     DOMAIN,
+    MANUAL_REFRESH_MIN_GAP,
+    OVERNIGHT_END,
+    OVERNIGHT_INTERVAL,
+    OVERNIGHT_START,
+    UPDATE_INTERVAL_CHOICES,
 )
 from .model import (
     _apply_exercise_energy_to_goals,
@@ -66,6 +76,26 @@ _ERROR_KINDS: tuple[tuple[type[MfpError], str], ...] = (
     (MfpUnavailable, "unavailable"),
     (MfpBadReply, "bad_reply"),
 )
+
+
+def read_options(options: Mapping[str, Any]) -> tuple[int, bool]:
+    """Return (minutes between updates, slower overnight) from stored options.
+
+    A stored value that isn't one of the allowed ones, however it got there,
+    is ignored in favor of the default, so nothing faster than 15 minutes is
+    ever used.
+    """
+    minutes = options.get(CONF_UPDATE_INTERVAL)
+    if (
+        isinstance(minutes, bool)
+        or not isinstance(minutes, int)
+        or minutes not in UPDATE_INTERVAL_CHOICES
+    ):
+        minutes = DEFAULT_UPDATE_MINUTES
+    slower = options.get(CONF_SLOWER_OVERNIGHT)
+    if not isinstance(slower, bool):
+        slower = DEFAULT_SLOWER_OVERNIGHT
+    return minutes, slower
 
 
 def _error_kind(err: MfpError | None) -> str:
@@ -122,6 +152,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         self._good: dict[str, tuple[date, datetime, Any]] = {}
         self._goals_record: tuple[datetime, dict[str, Any]] | None = None
         self._goals_wanted = False
+        self._last_manual_refresh: datetime | None = None
 
         super().__init__(
             hass,
@@ -130,6 +161,41 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             name=DOMAIN,
             update_interval=DEFAULT_UPDATE_INTERVAL,
         )
+        self.apply_options()
+
+    def interval_at(self, local_now: datetime) -> timedelta:
+        """Return how long to wait after an update made at this local time.
+
+        The daytime interval comes from the options. With the overnight
+        option on, an update made from 00:00 to 06:00 waits an hour instead,
+        but not past 06:00 by more than the daytime interval, and never
+        less than the daytime interval.
+        """
+        minutes, slower = read_options(self.entry.options)
+        daytime = timedelta(minutes=minutes)
+        if not slower or daytime >= OVERNIGHT_INTERVAL:
+            return daytime
+        if not OVERNIGHT_START <= local_now.time() < OVERNIGHT_END:
+            return daytime
+        end = local_now.replace(
+            hour=OVERNIGHT_END.hour,
+            minute=OVERNIGHT_END.minute,
+            second=0,
+            microsecond=0,
+        )
+        # The base class counts from a whole second of its own clock, up to a
+        # second earlier than now, so allow for that.
+        until_end = dt_util.as_utc(end) - dt_util.as_utc(local_now)
+        return min(OVERNIGHT_INTERVAL, max(daytime, until_end + timedelta(seconds=1)))
+
+    def apply_options(self) -> None:
+        """Choose the interval for the next scheduled update.
+
+        The base class reads update_interval when it schedules, after each
+        update. Setting it moves nothing that is already scheduled and makes
+        no request.
+        """
+        self.update_interval = self.interval_at(dt_util.now())
 
     def _create_client(self) -> Client:
         """Create the blocking client outside the HA event loop."""
@@ -202,6 +268,36 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         """Read the goals again on the next update, however recent they are."""
         self._goals_wanted = True
 
+    def paused_until(self) -> datetime | None:
+        """Return when updates resume if all of them are waiting, else None."""
+        until = self._pauses.get(self.entry.entry_id)
+        if until is not None and dt_util.utcnow() < until:
+            return until
+        return None
+
+    async def async_manual_refresh(self) -> None:
+        """Re-read the goals and refresh now, for a person who asked for it.
+
+        Refuses, without any request, if asked less than a minute after the
+        last time, or while updates are waiting.
+        """
+        now = dt_util.utcnow()
+        last = self._last_manual_refresh
+        if last is not None and now - last < MANUAL_REFRESH_MIN_GAP:
+            wait = int((MANUAL_REFRESH_MIN_GAP - (now - last)).total_seconds()) + 1
+            raise HomeAssistantError(
+                f"MyFitnessPal was refreshed a moment ago; try again in {wait} seconds"
+            )
+        until = self.paused_until()
+        if until is not None:
+            raise HomeAssistantError(
+                "MyFitnessPal is not being asked right now; updates resume at "
+                f"{dt_util.as_local(until).strftime('%H:%M')}"
+            )
+        self._last_manual_refresh = now
+        self.request_goals()
+        await self.async_request_refresh()
+
     def _save_token(self, refresh_token: str | None) -> None:
         """Store a rotated refresh token, whatever else happened."""
         if refresh_token and refresh_token != self.entry.data.get(CONF_REFRESH_TOKEN):
@@ -223,6 +319,8 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         return _nutrient_value(value)
 
     async def _async_update_data(self) -> MyFitnessPalData:
+        # The next update is scheduled after this one ends, however it ends.
+        self.apply_options()
         now = dt_util.utcnow()
         all_key = self.entry.entry_id
         water_key = f"{all_key}:water"

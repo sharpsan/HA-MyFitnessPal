@@ -31,7 +31,26 @@
       "single_instance_allowed": "MyFitnessPal is already set up. Only one account can be connected."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MyFitnessPal options",
+        "description": "MyFitnessPal is never asked more often than every 15 minutes. Changes apply from the next update.",
+        "data": {
+          "update_interval": "Minutes between updates",
+          "slower_overnight": "Update hourly from 00:00 to 06:00"
+        },
+        "data_description": {
+          "update_interval": "How often today's diary and water are read: 15, 30 or 60 minutes.",
+          "slower_overnight": "Between midnight and 06:00 (Home Assistant's time zone) updates are hourly, then the interval above applies again."
+        }
+      }
+    }
+  },
   "entity": {
+    "button": {
+      "refresh": {"name": "Refresh"}
+    },
     "sensor": {
       "calories": {"name": "Calories"},
       "carbohydrates": {"name": "Carbohydrates"},

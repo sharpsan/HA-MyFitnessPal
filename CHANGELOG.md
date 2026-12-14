@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add options: minutes between updates (15, 30 or 60; 15 is the default and the fastest) and, on by default, hourly updates from 00:00 to 06:00 in Home Assistant's time zone, with the first daytime update at 06:00 or within one interval after it. Changing them does not reload the integration or make a request; they apply from the next scheduled update.
+- Request one update at 00:00:30 local time each day, so yesterday's totals stop showing as today's. It follows the usual waits.
+- Add a Refresh button that reads the diary, the water and the goals at once. It works once a minute at most and makes no request during a wait; it stays available when the last update failed.
 - This project now continues separately from the original HA-MyFitnessPal, starting from its 0.4.0 release. Documentation and issue links point to `sharpsan/HA-MyFitnessPal`; HACS users add that URL as the custom repository.
 - Read the food and exercise diaries in one request, so a normal update makes three requests to MyFitnessPal where it made four (plus two to renew the sign-in about once an hour, as before).
 - Read the goals at start and then at most every six hours, not on every update. A normal update is now two requests (diary and water). A goal changed in MyFitnessPal can take up to six hours to appear; reloading the integration reads it at once.
