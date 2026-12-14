@@ -209,6 +209,8 @@ Pinning the dependency keeps the Home Assistant integration on a known, tested A
 
 ## Credits
 
+Based on [HA-MyFitnessPal](https://github.com/Jocke1970/HA-MyFitnessPal) by Joachim Eriksson, from its 0.4.0 release. This project is developed separately from it.
+
 A major credit goes to **Nathan Walker / Rift-Walker**, creator of [`mfp-api`](https://github.com/Rift-Walker/mfp-api).
 
 `mfp-api` provides the authentication and native MyFitnessPal mobile-API client that makes this Home Assistant integration possible. The upstream project reverse-engineered the API used by the official MyFitnessPal mobile app and documents the relevant REST endpoints and authentication flow.
@@ -240,9 +242,9 @@ Version 0.4.0 is the current stable release. It adds read-only exercise diary su
 
 This integration uses an unofficial MyFitnessPal API, so upstream API changes may require future maintenance even after 0.4.0 is released.
 
-## Credits
+## Troubleshooting
 
-Based on [HA-MyFitnessPal](https://github.com/Jocke1970/HA-MyFitnessPal) by Joachim Eriksson, from its 0.4.0 release. This project is developed separately from it.
+Download diagnostics from the integration's page (**Settings → Devices & services → MyFitnessPal → ⋮ → Download diagnostics**) to attach to a bug report. It shows versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, dates or values.
 
 ## License
 
