@@ -310,6 +310,8 @@ node --check custom_components/myfitnesspal/frontend/ha-myfitnesspal-card.js
 
 The second command installs `mfp-api`, which the integration needs and `requirements_test.txt` leaves to the manifest, the same way the project's checks on GitHub do. Run them from the repository's root.
 
+The tests also have to pass on the oldest supported Home Assistant: in a separate Python 3.13 environment, install `requirements_test_min.txt` in place of `requirements_test.txt` and run the same `pytest` command. The checks on GitHub run both.
+
 The version is written once, in `manifest.json`; `scripts/check_release_version.py` fails if the integration's `.py`, `.js` or `.json` files repeat it. The card takes its version from the address it is loaded from.
 
 ## Credits and license
