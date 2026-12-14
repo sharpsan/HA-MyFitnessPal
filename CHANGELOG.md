@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The card gets its data from the integration's data feed instead of sensor attributes. It needs no entity IDs (the minimal configuration is `type: custom:ha-myfitnesspal-card`) and follows your Home Assistant language unless `language` is set. `nutrition_entity` and `exercise_entity` are ignored, so existing configurations keep working. A new optional `entry_id` picks the account when several are set up. The card shows messages while loading, when the integration or an account is missing, and when there is no data, tries again every 30 seconds without asking MyFitnessPal for anything, and says so when the diary or exercise data is unknown instead of showing an empty list or zero workouts.
 - Add a data feed over Home Assistant's websocket API (`myfitnesspal/accounts` and `myfitnesspal/subscribe`) that sends the day's meals, totals, goals, water and exercise now and after every update. Subscribing makes no request to MyFitnessPal. Cards should use it instead of sensor attributes.
 - The `entries` attribute of the Nutrition diary sensor and the `entries` and `calorie_adjustments` attributes of the Exercise diary sensor are no longer stored in history. They are still available on the sensors for templates and automations.
 - Add a diagnostics download: versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, diary dates or values, so it is safe to attach to a bug report.

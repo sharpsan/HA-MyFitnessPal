@@ -3,80 +3,59 @@
 // The card runs in a real DOM (see rig.mjs). All data is invented.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CardClass, click, fakeHass, mount, q, text, unmount } from "./rig.mjs";
+import { CardClass, click, dayMessage, fakeConnection, fakeHass, mount, q, text, unmount } from "./rig.mjs";
 
-const NUTRITION = "sensor.example_nutrition";
-const EXERCISE = "sensor.example_exercise";
+// The card is fed through a fake connection, as Home Assistant feeds it.
+function open(message, config = {}) {
+  const connection = fakeConnection();
+  const card = mount({ language: "en", ...config }, fakeHass({ connection }));
+  connection.push(message);
+  return card;
+}
 
-function render(states, config = {}) {
-  const card = mount(
-    { nutrition_entity: NUTRITION, exercise_entity: EXERCISE, language: "en", ...config },
-    fakeHass({ states }),
-  );
+function render(message, config = {}) {
+  const card = open(message, config);
   const out = text(card);
   unmount(card);
   return out;
 }
 
-// What sensor.py produces for a day with nothing logged (see the Python probe
-// test_empty_day_is_unknown_not_zero): no totals, goals present, no remaining.
-const emptyDay = {
-  state: "0",
-  attributes: {
-    date: "2026-01-01",
-    entries: [],
-    totals: {},
-    base_goals: { energy: 2000, carbohydrates: 250, fat: 70, protein: 100 },
-    goals: { energy: 2000, carbohydrates: 250, fat: 70, protein: 100 },
-    goal_source: "default",
-    goal_adjustment_calories: 0,
-    remaining: {},
-    water_ml: 0,
-  },
-};
-const noExercise = {
-  state: "0",
-  attributes: { entries: [], calorie_adjustments: [], exercise_calories: 0, exercise_duration_minutes: 0 },
-};
-// Home Assistant gives an unavailable entity no integration attributes.
-const unavailable = { state: "unavailable", attributes: { friendly_name: "x" } };
-
-test("known defect: empty day shows dashes, not zero and the goal", () => {
-  const out = render({ [NUTRITION]: emptyDay, [EXERCISE]: noExercise });
-  assert.match(out, /Calories – \/ 2,000 – remaining/);
-  assert.match(out, /Carbs – \/ 250/);
+// One meal per entry is enough for these probes.
+const mealsOf = (entries) => entries.map((entry) => ({ name: entry.meal, calories: null, entries: [entry] }));
+const withExercise = (entries) => ({
+  entries,
+  calorie_adjustments: [],
+  calories: 0,
+  duration_minutes: 0,
 });
 
-test("known defect: unavailable nutrition sensor looks like an empty day", () => {
-  const out = render({ [NUTRITION]: unavailable, [EXERCISE]: noExercise });
-  assert.match(out, /No food logged yet\./);
-  assert.doesNotMatch(out, /unavailable/i);
+test("empty day shows zero and the full goal remaining", () => {
+  const out = render(dayMessage());
+  assert.match(out, /Calories 0 kcal \/ 2,000 2,000 remaining/);
+  assert.match(out, /Carbs 0 g \/ 250/);
 });
 
-test("known defect: unavailable exercise sensor shows zero workouts", () => {
-  const out = render({ [NUTRITION]: emptyDay, [EXERCISE]: unavailable });
-  assert.match(out, /0 workouts/);
-  assert.match(out, /No exercise logged yet\./);
+test("a diary that is not available is not shown as an empty day", () => {
+  const out = render(dayMessage({ has_diary: false }));
+  assert.match(out, /The diary is not available right now\./);
+  assert.doesNotMatch(out, /No food logged yet\./);
+  assert.doesNotMatch(out, /See all/);
 });
 
-test("exercise entity configured but missing from Home Assistant also shows zero workouts", () => {
-  const out = render({ [NUTRITION]: emptyDay });
-  assert.match(out, /0 workouts/);
+test("exercise that is not known is not shown as zero workouts", () => {
+  const out = render(dayMessage({ exercise: null }));
+  assert.match(out, /Exercise is not available right now\./);
+  assert.doesNotMatch(out, /workouts/);
+  assert.doesNotMatch(out, /No exercise logged yet\./);
 });
 
-test("known defect: the picker's stub config is fixed Swedish entity IDs", () => {
-  assert.deepEqual(CardClass.getStubConfig({ states: {} }, [NUTRITION], []), {
-    nutrition_entity: "sensor.myfitnesspal_naringsdagbok",
-    exercise_entity: "sensor.ovrigt_myfitnesspal_traningsdagbok",
-    language: "sv",
-    show_training: true,
-  });
+test("the picker's stub config needs no entity IDs and no language", () => {
+  assert.deepEqual(CardClass.getStubConfig({}, [], []), {});
 });
 
 test("known defect: every render replaces the whole shadow DOM, and no aria-expanded", () => {
-  const day = structuredClone(emptyDay);
-  day.attributes.entries = [{ id: "a", meal: "Breakfast", food: "Example", nutrients: { energy: 100 } }];
-  const card = mount({ nutrition_entity: NUTRITION, language: "en" }, fakeHass({ states: { [NUTRITION]: day } }));
+  const entries = [{ id: "a", meal: "Breakfast", food: "Example", nutrients: { energy: 100 } }];
+  const card = open(dayMessage({ meals: mealsOf(entries) }));
   const before = q(card, ".stack");
   const header = q(card, "[data-meal-key]");
   click(card, "[data-meal-key]");
@@ -89,24 +68,22 @@ test("known defect: every render replaces the whole shadow DOM, and no aria-expa
 });
 
 test("known defect: Swedish 'Evening snacks' label is not Swedish; water is always mL", () => {
-  const day = structuredClone(emptyDay);
-  day.attributes.entries = [{ id: "a", meal: "Evening Snacks", food: "Example", nutrients: { energy: 100 } }];
-  day.attributes.water_ml = 500;
-  const out = render({ [NUTRITION]: day }, { language: "sv" });
+  const entries = [{ id: "a", meal: "Evening Snacks", food: "Example", nutrients: { energy: 100 } }];
+  const out = render(dayMessage({ meals: mealsOf(entries), water_ml: 500 }), { language: "sv" });
   assert.match(out, /Eveningsnacks/);
   assert.match(out, /500 mL/);
 });
 
 test("sound: diary text is escaped on its way into the markup", () => {
-  const day = structuredClone(emptyDay);
   const evil = `<img src=x onerror=alert(1)>"'`;
-  day.attributes.entries = [
+  const entries = [
     { id: evil, meal: evil, food: evil, brand: evil, servings: 1, serving_size: { value: 1, unit: evil }, nutrients: { energy: 100 } },
   ];
-  const exercise = structuredClone(noExercise);
-  exercise.attributes.entries = [{ id: evil, name: evil, type: "cardio", calories: 10 }];
-  const card = mount({ nutrition_entity: NUTRITION, exercise_entity: EXERCISE, language: "en" });
-  card.hass = { states: { [NUTRITION]: day, [EXERCISE]: exercise } };
+  const message = dayMessage({
+    meals: mealsOf(entries),
+    exercise: withExercise([{ id: evil, name: evil, type: "cardio", calories: 10 }]),
+  });
+  const card = open(message, { entry_id: evil });
   card._expandedMeals = new Set([card._mealInfo(evil).key]);
   card._expandedWorkouts = new Set([evil]);
   card._render();
@@ -116,21 +93,20 @@ test("sound: diary text is escaped on its way into the markup", () => {
   unmount(card);
 });
 
-// Found by the independent audit ---------------------------------------------
+// More known defects ----------------------------------------------------------
 
 test("a meal whose foods have no calories is headed '0 kcal'", () => {
-  const day = structuredClone(emptyDay);
-  day.attributes.entries = [{ id: "a", meal: "Lunch", food: "Example", nutrients: {} }];
-  assert.match(render({ [NUTRITION]: day }), /Lunch 0 kcal/);
+  const entries = [{ id: "a", meal: "Lunch", food: "Example", nutrients: {} }];
+  assert.match(render(dayMessage({ meals: mealsOf(entries) })), /Lunch 0 kcal/);
 });
 
 test("singular counts and a rounded-to-zero overshoot read wrongly", () => {
-  const day = structuredClone(emptyDay);
-  day.attributes.totals = { energy: 2000.3 };
-  day.attributes.remaining = { energy: -0.3 };
-  const one = structuredClone(noExercise);
-  one.attributes.entries = [{ id: "e", name: "Example", type: "cardio", calories: 10 }];
-  const out = render({ [NUTRITION]: day, [EXERCISE]: one });
+  const message = dayMessage({
+    totals: { energy: 2000.3 },
+    remaining: { energy: -0.3 },
+    exercise: withExercise([{ id: "e", name: "Example", type: "cardio", calories: 10 }]),
+  });
+  const out = render(message);
   assert.match(out, /0 over/);
   assert.match(out, /1 workouts/);
 });

@@ -2,15 +2,19 @@
 #
 # The card JavaScript is bundled with the integration and auto-loaded by
 # HA-MyFitnessPal. No custom:button-card dependency or manual Lovelace
-# resource is required.
+# resource is required. The card gets its data from the integration and needs
+# no entity IDs.
 #
-# Entity IDs vary between installations and may be localized or renamed.
-# Replace the example IDs below with the actual Nutrition diary and
-# Exercise diary entities created in your Home Assistant instance.
+# The smallest configuration is just the type:
+#
+#   type: custom:ha-myfitnesspal-card
 
 type: custom:ha-myfitnesspal-card
-nutrition_entity: sensor.myfitnesspal_nutrition_diary
-exercise_entity: sensor.myfitnesspal_exercise_diary
+
+# Optional. Only needed when more than one MyFitnessPal account is set up.
+# entry_id: 0123456789abcdef
+
+# Optional. By default the card follows your Home Assistant language.
 language: en
 show_training: true
 show_nutrition_details: true
@@ -19,3 +23,6 @@ show_nutrition_details: true
 #   en = English
 #   sv = Swedish
 # Other Home Assistant locales fall back to English.
+#
+# nutrition_entity and exercise_entity from earlier versions are no longer
+# needed. They are ignored if they are still in your configuration.

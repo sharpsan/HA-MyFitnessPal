@@ -1,28 +1,29 @@
 // Tests of the rig itself, against the card as it behaves today.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeElement, click, fakeConnection, fakeHass, mount, q, qa, text, unmount, window } from "./rig.mjs";
+import { activeElement, click, dayMessage, fakeConnection, fakeHass, mount, q, qa, text, unmount, window } from "./rig.mjs";
 
-const NUTRITION = "sensor.example_nutrition";
-const day = {
-  state: "0",
-  attributes: {
-    date: "2026-01-01",
-    entries: [{ id: "a", meal: "Breakfast", food: "Example oats", nutrients: { energy: 100 } }],
-    totals: { energy: 100 },
-    base_goals: { energy: 2000 },
-    goals: { energy: 2000 },
-    goal_source: "default",
-    goal_adjustment_calories: 0,
-    remaining: { energy: 1900 },
-    water_ml: 0,
-  },
-};
-const config = { nutrition_entity: NUTRITION, language: "en" };
-const hass = () => fakeHass({ states: { [NUTRITION]: day } });
+const message = dayMessage({
+  totals: { energy: 100 },
+  remaining: { energy: 1900 },
+  meals: [
+    {
+      name: "Breakfast",
+      calories: 100,
+      entries: [{ id: "a", meal: "Breakfast", food: "Example oats", nutrients: { energy: 100 } }],
+    },
+  ],
+});
+const config = { language: "en" };
+function mountFed() {
+  const connection = fakeConnection();
+  const card = mount(config, fakeHass({ connection }));
+  connection.push(message);
+  return card;
+}
 
 test("mounting renders into a real shadow root", () => {
-  const card = mount(config, hass());
+  const card = mountFed();
   assert.equal(card.shadowRoot.constructor.name, "ShadowRoot");
   assert.ok(card.isConnected);
   assert.ok(q(card, ".stack"));
@@ -33,7 +34,7 @@ test("mounting renders into a real shadow root", () => {
 });
 
 test("a click on a meal header expands the meal", () => {
-  const card = mount(config, hass());
+  const card = mountFed();
   assert.doesNotMatch(text(card), /Example oats/);
   click(card, "[data-meal-key]");
   assert.match(text(card), /Example oats/);
@@ -42,7 +43,7 @@ test("a click on a meal header expands the meal", () => {
 });
 
 test("known defect: a click re-renders everything, so the focused header is dropped", () => {
-  const card = mount(config, hass());
+  const card = mountFed();
   const header = q(card, "[data-meal-key]");
   header.focus();
   assert.equal(activeElement(card), header);

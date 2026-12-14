@@ -49,7 +49,14 @@ const I18N = {
     maxHeartRate: "Maxpuls",
     details: "Detaljer",
     pass: "pass",
-    configurationError: "HA-MyFitnessPal-kortet saknar en giltig näringsdagbokssensor.",
+    loading: "Laddar…",
+    notSetUp: "MyFitnessPal är inte konfigurerat i Home Assistant.",
+    noAccount: "Inget MyFitnessPal-konto är laddat.",
+    severalAccounts: "Fler än ett MyFitnessPal-konto är konfigurerat. Välj ett med entry_id i kortets konfiguration.",
+    noData: "Ingen data från MyFitnessPal just nu.",
+    feedError: "Kunde inte hämta data från integrationen.",
+    diaryUnavailable: "Dagboken är inte tillgänglig just nu.",
+    trainingUnavailable: "Träningen är inte tillgänglig just nu.",
   },
   en: {
     caloriesTitle: "Calories",
@@ -98,7 +105,14 @@ const I18N = {
     maxHeartRate: "Max HR",
     details: "Details",
     pass: "workouts",
-    configurationError: "The HA-MyFitnessPal card needs a valid nutrition diary entity.",
+    loading: "Loading…",
+    notSetUp: "MyFitnessPal is not set up in Home Assistant.",
+    noAccount: "No MyFitnessPal account is loaded.",
+    severalAccounts: "More than one MyFitnessPal account is set up. Choose one with entry_id in the card's configuration.",
+    noData: "No data from MyFitnessPal right now.",
+    feedError: "Could not get data from the integration.",
+    diaryUnavailable: "The diary is not available right now.",
+    trainingUnavailable: "Exercise is not available right now.",
   },
 };
 
@@ -108,6 +122,12 @@ class HAMyFitnessPalCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._config = null;
     this._hass = null;
+    this._message = null;
+    this._error = null;
+    this._subKey = null;
+    this._unsubscribe = null;
+    this._token = 0;
+    this._retryTimer = null;
     this._nutritionDetailsExpanded = false;
     this._expandedMeals = new Set();
     this._expandedWorkouts = new Set();
@@ -115,9 +135,17 @@ class HAMyFitnessPalCard extends HTMLElement {
     this.shadowRoot.addEventListener("click", this._boundClick);
   }
 
+  connectedCallback() {
+    this._sync();
+  }
+
+  disconnectedCallback() {
+    this._stopFeed();
+  }
+
   setConfig(config) {
-    if (!config || !config.nutrition_entity) {
-      throw new Error("nutrition_entity is required");
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("The card configuration must be an object");
     }
 
     this._config = {
@@ -125,25 +153,20 @@ class HAMyFitnessPalCard extends HTMLElement {
       show_nutrition_details: true,
       ...config,
     };
+    this._sync();
     this._render();
   }
 
   set hass(hass) {
-    const previousNutrition = this._entity(this._config?.nutrition_entity);
-    const previousExercise = this._entity(this._config?.exercise_entity);
-
+    const previous = this._hass;
     this._hass = hass;
 
-    const nextNutrition = this._entity(this._config?.nutrition_entity);
-    const nextExercise = this._entity(this._config?.exercise_entity);
+    const changed =
+      previous?.locale?.language !== hass?.locale?.language ||
+      previous?.config?.unit_system?.mass !== hass?.config?.unit_system?.mass;
 
-    if (
-      !this.shadowRoot.innerHTML ||
-      previousNutrition !== nextNutrition ||
-      previousExercise !== nextExercise
-    ) {
-      this._render();
-    }
+    this._sync();
+    if (changed) this._render();
   }
 
   getCardSize() {
@@ -151,17 +174,139 @@ class HAMyFitnessPalCard extends HTMLElement {
   }
 
   static getStubConfig() {
+    return {};
+  }
+
+  _entryId() {
+    const id = this._config?.entry_id;
+    return typeof id === "string" && id ? id : undefined;
+  }
+
+  // Keeps exactly one subscription that matches the element's state: it is
+  // connected, configured and has a connection. A different connection or
+  // entry_id moves it.
+  _sync() {
+    const connection = this._hass?.connection;
+    if (!this.isConnected || !this._config || !connection) {
+      this._stopFeed();
+      return;
+    }
+
+    const entryId = this._entryId();
+    if (this._subKey && this._subKey.connection === connection && this._subKey.entryId === entryId) {
+      return;
+    }
+
+    const moved = this._subKey !== null;
+    this._stopFeed();
+    if (moved) {
+      this._message = null;
+      this._error = null;
+    }
+    this._subKey = { connection, entryId };
+    this._subscribe();
+  }
+
+  _stopFeed() {
+    this._token += 1;
+    this._clearRetry();
+    if (this._unsubscribe) {
+      const unsubscribe = this._unsubscribe;
+      this._unsubscribe = null;
+      try {
+        unsubscribe();
+      } catch {
+        // Nothing more to do: the connection is gone or already closed it.
+      }
+    }
+    this._subKey = null;
+  }
+
+  _clearRetry() {
+    if (this._retryTimer !== null) {
+      clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
+  }
+
+  _subscribe() {
+    const { connection, entryId } = this._subKey;
+    const token = ++this._token;
+    const request = { type: "myfitnesspal/subscribe" };
+    if (entryId !== undefined) request.entry_id = entryId;
+
+    let pending;
+    try {
+      pending = Promise.resolve(
+        connection.subscribeMessage((message) => {
+          if (token !== this._token) return;
+          // Data arriving means the subscription works, whatever came before.
+          this._error = null;
+          this._clearRetry();
+          this._message = message;
+          this._render();
+        }, request)
+      );
+    } catch (error) {
+      pending = Promise.reject(error);
+    }
+
+    pending.then(
+      (unsubscribe) => {
+        if (token !== this._token) {
+          // The element moved on while this was pending: let go of it.
+          if (typeof unsubscribe === "function") unsubscribe();
+          return;
+        }
+        this._unsubscribe = typeof unsubscribe === "function" ? unsubscribe : null;
+        this._clearRetry();
+        if (this._error) {
+          this._error = null;
+          this._render();
+        }
+      },
+      (error) => {
+        if (token !== this._token) return;
+        this._error = { code: String(error?.code ?? "") };
+        this._message = null;
+        this._render();
+        this._clearRetry();
+        this._retryTimer = setTimeout(() => {
+          this._retryTimer = null;
+          if (token === this._token && this._subKey) this._subscribe();
+        }, 30000);
+      }
+    );
+  }
+
+  _nutritionView() {
+    const message = this._message;
+    if (!message) return null;
+    const entries = (Array.isArray(message.meals) ? message.meals : []).flatMap((meal) =>
+      Array.isArray(meal?.entries) ? meal.entries : []
+    );
     return {
-      nutrition_entity: "sensor.myfitnesspal_naringsdagbok",
-      exercise_entity: "sensor.ovrigt_myfitnesspal_traningsdagbok",
-      language: "sv",
-      show_training: true,
+      diaryAvailable: message.has_diary !== false,
+      attributes: {
+        totals: message.totals,
+        goals: message.goals,
+        remaining: message.remaining,
+        water_ml: message.water_ml,
+        entries,
+      },
     };
   }
 
-  _entity(entityId) {
-    if (!entityId || !this._hass?.states) return undefined;
-    return this._hass.states[entityId];
+  _exerciseView() {
+    const exercise = this._message?.exercise;
+    if (!exercise || typeof exercise !== "object") return null;
+    return {
+      attributes: {
+        entries: exercise.entries,
+        exercise_calories: exercise.calories,
+        exercise_duration_minutes: exercise.duration_minutes,
+      },
+    };
   }
 
   _language() {
@@ -483,7 +628,8 @@ class HAMyFitnessPalCard extends HTMLElement {
     const entries = Array.isArray(nutritionEntity?.attributes?.entries)
       ? nutritionEntity.attributes.entries
       : [];
-    const groups = this._groupMeals(entries);
+    const diaryAvailable = nutritionEntity?.diaryAvailable !== false;
+    const groups = diaryAvailable ? this._groupMeals(entries) : [];
     const allExpanded = groups.length > 0 && groups.every((group) => this._expandedMeals.has(group.info.key));
 
     const rows = groups.map((group) => {
@@ -529,7 +675,7 @@ class HAMyFitnessPalCard extends HTMLElement {
           ${groups.length ? `<button class="header-action" type="button" data-action="toggle-all-meals">${allExpanded ? t.hideAll : t.showAll}</button>` : ""}
         </div>
         <div class="section-body">
-          ${groups.length ? rows : `<div class="empty">${t.noFood}</div>`}
+          ${groups.length ? rows : `<div class="empty">${diaryAvailable ? t.noFood : t.diaryUnavailable}</div>`}
         </div>
       </ha-card>`;
   }
@@ -593,6 +739,17 @@ class HAMyFitnessPalCard extends HTMLElement {
 
   _renderTraining(exerciseEntity) {
     const t = this._t();
+    if (!exerciseEntity) {
+      return `
+      <ha-card class="mfp-card">
+        <div class="section-header training-header">
+          <span>${t.training}</span>
+        </div>
+        <div class="section-body">
+          <div class="empty">${t.trainingUnavailable}</div>
+        </div>
+      </ha-card>`;
+    }
     const attrs = exerciseEntity?.attributes || {};
     const entries = Array.isArray(attrs.entries) ? attrs.entries : [];
     const kcal = this._number(attrs.exercise_calories);
@@ -1040,9 +1197,17 @@ class HAMyFitnessPalCard extends HTMLElement {
           padding: 8px 0;
         }
 
-        .config-error {
+        .config-error,
+        .state-message {
           padding: 20px 22px;
+        }
+
+        .config-error {
           color: var(--error-color);
+        }
+
+        .state-message {
+          opacity: .72;
         }
 
         @media (max-width: 520px) {
@@ -1177,13 +1342,30 @@ class HAMyFitnessPalCard extends HTMLElement {
     if (!this.shadowRoot || !this._config) return;
 
     const t = this._t();
-    const nutritionEntity = this._entity(this._config.nutrition_entity);
-    const exerciseEntity = this._entity(this._config.exercise_entity);
+    const state = (className, message) => {
+      this.shadowRoot.innerHTML = `${this._styles()}<ha-card class="${className}">${message}</ha-card>`;
+    };
 
-    if (this._hass && !nutritionEntity) {
-      this.shadowRoot.innerHTML = `${this._styles()}<ha-card class="config-error">${t.configurationError}</ha-card>`;
+    if (this._error) {
+      const messages = {
+        unknown_command: t.notSetUp,
+        not_found: t.noAccount,
+        ambiguous: t.severalAccounts,
+      };
+      state("config-error", messages[this._error.code] || t.feedError);
       return;
     }
+    if (!this._message || typeof this._message !== "object") {
+      state("state-message", t.loading);
+      return;
+    }
+    if (this._message.date === null || this._message.date === undefined) {
+      state("state-message", t.noData);
+      return;
+    }
+
+    const nutritionEntity = this._nutritionView();
+    const exerciseEntity = this._exerciseView();
 
     const calories = this._renderCalories(nutritionEntity);
     const macros = this._renderMacros(nutritionEntity);
@@ -1191,7 +1373,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     const nutritionDetails = this._renderNutritionDetails(nutritionEntity);
     const diary = this._renderDiary(nutritionEntity);
     const training =
-      this._config.show_training !== false && this._config.exercise_entity
+      this._config.show_training !== false
         ? this._renderTraining(exerciseEntity)
         : "";
 
@@ -1240,10 +1422,9 @@ class HAMyFitnessPalCard extends HTMLElement {
   }
 
   _toggleAllMeals() {
-    const nutritionEntity = this._entity(this._config?.nutrition_entity);
-    const entries = Array.isArray(nutritionEntity?.attributes?.entries)
-      ? nutritionEntity.attributes.entries
-      : [];
+    const nutritionEntity = this._nutritionView();
+    const entries =
+      nutritionEntity && nutritionEntity.diaryAvailable ? nutritionEntity.attributes.entries : [];
     const groups = this._groupMeals(entries);
     const allExpanded = groups.length > 0 && groups.every((group) => this._expandedMeals.has(group.info.key));
 
@@ -1254,7 +1435,7 @@ class HAMyFitnessPalCard extends HTMLElement {
   }
 
   _toggleAllWorkouts() {
-    const exerciseEntity = this._entity(this._config?.exercise_entity);
+    const exerciseEntity = this._exerciseView();
     const entries = Array.isArray(exerciseEntity?.attributes?.entries)
       ? exerciseEntity.attributes.entries
       : [];

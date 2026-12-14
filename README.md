@@ -169,20 +169,33 @@ As of `0.4.0`, the first-party card contains the complete dashboard flow:
 - weight display following Home Assistant's configured mass unit
 - missing optional heart-rate values remain hidden instead of being shown as false zero values
 
-The card uses the **Nutrition diary** sensor as the single nutrition data source. The **Exercise diary** sensor is the only additional entity needed when the training section is enabled.
+The card gets its data from the integration's [data feed](#data-feed), so it needs no entity IDs and works the same whatever language Home Assistant was set up in. The minimal configuration is:
+
+```yaml
+type: custom:ha-myfitnesspal-card
+```
+
+All options are optional:
+
+| Option | Meaning |
+| --- | --- |
+| `entry_id` | Which MyFitnessPal account to show. Needed only when more than one account is set up; the card then says so until you choose one. The IDs are listed by the `myfitnesspal/accounts` command of the [data feed](#data-feed). |
+| `language` | `en` or `sv`. By default the card follows your Home Assistant language. |
+| `show_training` | `false` hides the exercise section. Default `true`. |
+| `show_nutrition_details` | `false` hides the secondary nutrient section. Default `true`. |
 
 Example:
 
 ```yaml
 type: custom:ha-myfitnesspal-card
-nutrition_entity: sensor.myfitnesspal_nutrition_diary
-exercise_entity: sensor.myfitnesspal_exercise_diary
 language: en
 show_training: true
 show_nutrition_details: true
 ```
 
-The entity IDs above are examples only. Replace them with the actual entities created in your Home Assistant installation. Existing installations may have localized or user-renamed entity IDs.
+Earlier versions asked for `nutrition_entity` and `exercise_entity`. They are no longer needed and are ignored, so existing dashboards keep working without changes.
+
+The card shows a short message instead of the day while it waits for data, when the integration is not set up or no account is loaded, when several accounts are set up and none is chosen, and when the integration holds no data. If the diary or the exercise data is unknown, that section says so instead of showing an empty list. When the feed cannot be reached, the card tries again every 30 seconds; that never asks MyFitnessPal for anything.
 
 `show_nutrition_details: false` hides the dynamic secondary nutrient section entirely. When enabled, the section is present but starts collapsed for a more compact overview.
 

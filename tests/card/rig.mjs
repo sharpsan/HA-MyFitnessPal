@@ -37,21 +37,43 @@ export const CardClass = window.customElements.get("ha-myfitnesspal-card");
 const { document } = window;
 export { window, document };
 
-export function fakeConnection() {
+// A stand-in for hass.connection. `reject` makes subscribeMessage fail with
+// that {code, message}; change it later with setReject(). `defer` holds each
+// subscribe promise until release() is called. The subscription is live from
+// the call on, as it is on a real server, so a late unsubscribe is needed.
+export function fakeConnection({ reject = null, defer = false } = {}) {
   const live = new Set();
   const messages = [];
+  const waiting = [];
+  let rejecting = reject;
+  let unsubscribes = 0;
   return {
     messages,
     get subscriptions() {
       return live.size;
     },
+    get unsubscribes() {
+      return unsubscribes;
+    },
+    get attempts() {
+      return messages.length;
+    },
+    setReject(value) {
+      rejecting = value;
+    },
     subscribeMessage(callback, message) {
-      const entry = { callback, message };
       messages.push(message);
+      if (rejecting) return Promise.reject(rejecting);
+      const entry = { callback, message };
       live.add(entry);
-      return Promise.resolve(() => {
-        live.delete(entry);
-      });
+      const unsubscribe = () => {
+        if (live.delete(entry)) unsubscribes += 1;
+      };
+      if (!defer) return Promise.resolve(unsubscribe);
+      return new Promise((resolve) => waiting.push(() => resolve(unsubscribe)));
+    },
+    release() {
+      for (const resolve of waiting.splice(0)) resolve();
     },
     push(payload) {
       for (const entry of [...live]) entry.callback(payload);
@@ -59,11 +81,10 @@ export function fakeConnection() {
   };
 }
 
-export function fakeHass({ states = {}, language = "en", connection } = {}) {
+export function fakeHass({ language = "en", mass = "kg", connection } = {}) {
   const hass = {
-    states,
     locale: { language },
-    config: { unit_system: { mass: "kg" } },
+    config: { unit_system: { mass } },
   };
   if (connection) hass.connection = connection;
   return hass;
@@ -75,6 +96,36 @@ export function mount(config, hass) {
   document.body.appendChild(card);
   if (hass) card.hass = hass;
   return card;
+}
+
+// Lets promise callbacks run.
+export const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+// A feed message with invented data, as the integration sends it.
+export function dayMessage(overrides = {}) {
+  return {
+    version: 1,
+    entry_id: "0123456789abcdef",
+    date: "2026-01-01",
+    ok: true,
+    waiting_until: null,
+    sources: {
+      diary: { ok: true, stale: false, error: null, updated: "2026-01-01T12:00:00+00:00" },
+      goals: { ok: true, stale: false, error: null, updated: "2026-01-01T12:00:00+00:00" },
+      water: { ok: true, stale: false, error: null, updated: "2026-01-01T12:00:00+00:00" },
+    },
+    totals: { energy: 0, carbohydrates: 0, fat: 0, protein: 0 },
+    goals: { energy: 2000, carbohydrates: 250, fat: 70, protein: 100 },
+    base_goals: { energy: 2000, carbohydrates: 250, fat: 70, protein: 100 },
+    remaining: { energy: 2000, carbohydrates: 250, fat: 70, protein: 100 },
+    goal_adjustment: "off",
+    goal_source: "default",
+    water_ml: 0,
+    has_diary: true,
+    meals: [],
+    exercise: { entries: [], calorie_adjustments: [], calories: 0, duration_minutes: 0 },
+    ...overrides,
+  };
 }
 
 export function unmount(card) {

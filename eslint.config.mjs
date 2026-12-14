@@ -10,6 +10,8 @@ export default [
         HTMLElement: "readonly",
         URL: "readonly",
         window: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
       },
     },
     rules: {
