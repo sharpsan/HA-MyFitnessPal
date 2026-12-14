@@ -5,6 +5,7 @@ When a defect is fixed its probe must fail; flip or delete it in the same
 change. All data is invented; nothing touches the network.
 """
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -151,13 +152,14 @@ def test_diary_sensors_exclude_nothing_from_the_recorder():
 # Polling after a refusal -------------------------------------------------
 
 
-async def test_polling_stops_after_an_auth_failure(hass, setup):
+async def test_polling_stops_after_an_auth_failure(hass, setup, freezer):
     client = _client()
     entry = await setup(client)
     coordinator = entry.runtime_data
     assert coordinator._unsub_refresh is not None
 
     client.diary.side_effect = MfpRejected("refused")
+    freezer.tick(timedelta(minutes=1))
     await coordinator.async_refresh()
     await hass.async_block_till_done()
     assert coordinator._unsub_refresh is None

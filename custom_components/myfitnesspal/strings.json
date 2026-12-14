@@ -35,7 +35,7 @@
     "step": {
       "init": {
         "title": "MyFitnessPal options",
-        "description": "MyFitnessPal is never asked more often than every 15 minutes. Changes apply from the next update.",
+        "description": "Scheduled updates are never more often than every 15 minutes. Changes apply from the next update.",
         "data": {
           "update_interval": "Minutes between updates",
           "slower_overnight": "Update hourly from 00:00 to 06:00"

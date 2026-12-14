@@ -49,19 +49,52 @@ async def test_the_button_is_on_the_sensors_device(hass, setup):  # noqa: F811
     assert dr.async_get(hass).async_get(entity.device_id) is not None
 
 
-async def test_a_press_reads_the_goals_and_refreshes(hass, setup):  # noqa: F811
+async def test_a_press_reads_the_goals_and_refreshes(hass, setup, freezer):  # noqa: F811
     client = _client()
     await setup(client)
     client.reset_mock()
 
+    await _after(hass, freezer, timedelta(seconds=60))
     await _press(hass)
 
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+
+async def test_a_press_just_after_setup_is_refused_without_a_request(hass, setup):  # noqa: F811
+    client = _client()
+    await setup(client)
+    client.reset_mock()
+
+    with pytest.raises(HomeAssistantError, match="try again"):
+        await _press(hass)
+
+    assert client.method_calls == []
+
+
+async def test_a_press_after_a_scheduled_update_waits_a_minute_from_it(
+    hass, setup, freezer  # noqa: F811
+):
+    client = _client()
+    entry = await setup(client)
+    freezer.tick(timedelta(minutes=15))
+    await _refresh(hass, entry, spaced=False)
+    client.reset_mock()
+
+    # Pressed long after setup, but not a minute after the scheduled update.
+    freezer.tick(timedelta(seconds=59))
+    with pytest.raises(HomeAssistantError, match="try again"):
+        await _press(hass)
+    assert client.method_calls == []
+
+    await _after(hass, freezer, timedelta(seconds=1))
+    await _press(hass)
     assert _asked(client) == ["diary", "goals", "water_ml"]
 
 
 async def test_a_second_press_within_a_minute_makes_no_request(hass, setup, freezer):  # noqa: F811
     client = _client()
     await setup(client)
+    await _after(hass, freezer, timedelta(seconds=60))
     await _press(hass)
     client.reset_mock()
 
@@ -75,6 +108,7 @@ async def test_a_second_press_within_a_minute_makes_no_request(hass, setup, free
 async def test_a_press_after_a_minute_goes_through(hass, setup, freezer):  # noqa: F811
     client = _client()
     await setup(client)
+    await _after(hass, freezer, timedelta(seconds=60))
     await _press(hass)
     client.reset_mock()
 
@@ -87,6 +121,7 @@ async def test_a_press_after_a_minute_goes_through(hass, setup, freezer):  # noq
 async def test_a_refused_press_does_not_ask_for_the_goals(hass, setup, freezer):  # noqa: F811
     client = _client()
     entry = await setup(client)
+    await _after(hass, freezer, timedelta(seconds=60))
     await _press(hass)
 
     freezer.tick(timedelta(seconds=30))
@@ -103,13 +138,15 @@ async def test_a_press_during_a_wait_is_refused_without_a_request(hass, setup, f
     entry = await setup(client)
     client.diary.side_effect = MfpUnavailable("down")
     client.water_ml.side_effect = MfpUnavailable("down")
-    await _refresh(hass, entry)
+    freezer.tick(timedelta(minutes=1))
+    await _refresh(hass, entry, spaced=False)
     client.diary.side_effect = None
     client.water_ml.side_effect = None
     client.reset_mock()
 
+    # The wait ends at 12:15, fourteen minutes after the update at 12:01.
     freezer.tick(timedelta(minutes=13))
-    with pytest.raises(HomeAssistantError, match="updates resume at 12:14"):
+    with pytest.raises(HomeAssistantError, match="updates resume at 12:15"):
         await _press(hass)
     assert client.method_calls == []
 
@@ -119,11 +156,13 @@ async def test_a_press_during_a_wait_is_refused_without_a_request(hass, setup, f
     assert _asked(client) == ["diary", "goals", "water_ml"]
 
 
-async def test_the_button_stays_available_after_a_failed_update(hass, setup):  # noqa: F811
+async def test_the_button_stays_available_after_a_failed_update(hass, setup, freezer):  # noqa: F811
     client = _client()
     entry = await setup(client)
-    client.diary.side_effect = MfpUnavailable("down")
-    client.water_ml.side_effect = MfpUnavailable("down")
+    # Long enough that nothing kept is left to show.
+    freezer.tick(timedelta(hours=13))
+    for name in ("diary", "goals", "water_ml"):
+        getattr(client, name).side_effect = MfpUnavailable("down")
     await _refresh(hass, entry)
 
     assert entry.runtime_data.last_update_success is False

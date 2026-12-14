@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -65,6 +66,15 @@ THROTTLE_MAX_PAUSE = timedelta(hours=24)
 GOALS_INTERVAL = timedelta(hours=6)
 # If a goals read that is due fails, the last record is used up to this age.
 GOALS_MAX_AGE = timedelta(hours=12)
+# A goals read that failed is tried again no sooner than this.
+GOALS_RETRY = timedelta(hours=1)
+# A water read that was refused or unusable is tried again no sooner than this.
+WATER_RETRY = timedelta(hours=1)
+
+# MyFitnessPal is asked at most this often, whatever asks for an update.
+MIN_REQUEST_GAP = MANUAL_REFRESH_MIN_GAP
+
+_PARSE_ERRORS = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 # After an update in which nothing answered, wait this long before asking
 # again, however often setup is retried in the meantime.
@@ -152,7 +162,12 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         self._good: dict[str, tuple[date, datetime, Any]] = {}
         self._goals_record: tuple[datetime, dict[str, Any]] | None = None
         self._goals_wanted = False
-        self._last_manual_refresh: datetime | None = None
+        self._last_asked: datetime | None = None
+        self._goals_failed_at: datetime | None = None
+        self._goals_fail_kind = "unavailable"
+        self._rejected_token: str | None = None
+        self._water_wait_kind = "throttled"
+        self._update_lock = asyncio.Lock()
 
         super().__init__(
             hass,
@@ -282,7 +297,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         last time, or while updates are waiting.
         """
         now = dt_util.utcnow()
-        last = self._last_manual_refresh
+        last = self._last_asked
         if last is not None and now - last < MANUAL_REFRESH_MIN_GAP:
             wait = int((MANUAL_REFRESH_MIN_GAP - (now - last)).total_seconds()) + 1
             raise HomeAssistantError(
@@ -294,7 +309,6 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                 "MyFitnessPal is not being asked right now; updates resume at "
                 f"{dt_util.as_local(until).strftime('%H:%M')}"
             )
-        self._last_manual_refresh = now
         self.request_goals()
         await self.async_request_refresh()
 
@@ -319,87 +333,161 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         return _nutrient_value(value)
 
     async def _async_update_data(self) -> MyFitnessPalData:
+        # One update at a time, whatever asked for it.
+        async with self._update_lock:
+            return await self._update()
+
+    def _parse_goals(self, raw: dict[str, Any], target_date: date) -> Any | None:
+        try:
+            return self._parse("goals", raw, target_date)
+        except _PARSE_ERRORS:
+            return None
+
+    async def _update(self) -> MyFitnessPalData:
         # The next update is scheduled after this one ends, however it ends.
         self.apply_options()
         now = dt_util.utcnow()
         all_key = self.entry.entry_id
         water_key = f"{all_key}:water"
-        if self._is_paused(all_key, now):
-            raise UpdateFailed("Waiting before asking MyFitnessPal again")
+        target_date = dt_util.now().date()
+
+        # After a refusal nothing is asked with the same token again: only
+        # signing in again changes it.
+        if self._rejected_token is not None:
+            if self.entry.data.get(CONF_REFRESH_TOKEN) == self._rejected_token:
+                raise ConfigEntryAuthFailed("MyFitnessPal refused the sign-in")
+            self._rejected_token = None
+
+        # Whatever asks for an update (the schedule, the button, a service
+        # call), MyFitnessPal is asked at most once a minute.
+        # The one exception is a new day: what is held is yesterday's.
+        if self._last_asked is not None and now - self._last_asked < MIN_REQUEST_GAP:
+            if self.data is None:
+                raise UpdateFailed("MyFitnessPal was asked a moment ago")
+            if self.data.date == target_date.isoformat():
+                return self.data
+
+        paused = self._is_paused(all_key, now)
         # Water comes from a different host with its own limits: when only
-        # that host says to slow down, only water waits.
+        # that host has a problem, only water waits.
         water_paused = self._is_paused(water_key, now)
 
         record = self._goals_record
         goals_due = (
             record is None or self._goals_wanted or now - record[0] >= GOALS_INTERVAL
         )
-        skip = set()
-        if water_paused:
-            skip.add("water")
-        if not goals_due:
-            skip.add("goals")
+        goals_retry_wait = False
+        if (
+            goals_due
+            and not self._goals_wanted
+            and self._goals_failed_at is not None
+            and now - self._goals_failed_at < GOALS_RETRY
+        ):
+            # A goals read that failed is not tried again on every update.
+            goals_due = False
+            goals_retry_wait = True
 
-        target_date = dt_util.now().date()
-        values, errors, refresh_token = await self.hass.async_add_executor_job(
-            self._read, target_date, frozenset(skip)
-        )
-        self._save_token(refresh_token)
-        answered = set(values)
-        if "goals" in values:
-            self._goals_record = record = (now, values["goals"])
+        values: dict[str, Any] = {}
+        errors: dict[str, MfpError | None] = {}
+        if not paused:
+            skip = set()
+            if water_paused:
+                skip.add("water")
+            if not goals_due:
+                skip.add("goals")
+            self._last_asked = now
             self._goals_wanted = False
-        elif record is not None and now - record[0] <= GOALS_MAX_AGE:
-            # Not due, or due and failed: the record on hand, read against
-            # today's date so a per-weekday goal follows the calendar.
-            values["goals"] = record[1]
+            values, errors, refresh_token = await self.hass.async_add_executor_job(
+                self._read, target_date, frozenset(skip)
+            )
+            self._save_token(refresh_token)
+        answered = set(values)
 
         # The diary and goals reads prove whether the sign-in still holds; a
         # refusal from the water host alone does not.
         for name, err in errors.items():
             if isinstance(err, MfpRejected) and name != "water":
+                self._rejected_token = self.entry.data.get(CONF_REFRESH_TOKEN)
                 raise ConfigEntryAuthFailed("MyFitnessPal refused the sign-in") from err
         for name, err in errors.items():
             if isinstance(err, MfpThrottled):
                 pause = timedelta(seconds=err.retry_after or 0)
                 pause = min(max(pause, THROTTLE_MIN_PAUSE), THROTTLE_MAX_PAUSE)
                 self._pauses[water_key if name == "water" else all_key] = now + pause
+                if name == "water":
+                    self._water_wait_kind = "throttled"
                 _LOGGER.warning(
                     "MyFitnessPal asked for fewer %s requests; waiting %d minutes",
                     "water" if name == "water" else "diary and goals",
                     pause.total_seconds() // 60,
                 )
+        water_error = errors.get("water")
+        if isinstance(water_error, (MfpRejected, MfpBadReply)):
+            # A water host that refuses or sends something unusable is not
+            # asked again on every update.
+            self._pauses[water_key] = now + WATER_RETRY
+            self._water_wait_kind = _error_kind(water_error)
 
         parsed: dict[str, Any] = {}
         sources: dict[str, SourceStatus] = {}
-        for name in SOURCES:
+
+        # Goals: a fresh reply if there is a usable one, else the record on
+        # hand, read against today's date so a per-weekday goal follows the
+        # calendar.
+        goals_error: str | None = None
+        if "goals" in values:
+            fresh = self._parse_goals(values["goals"], target_date)
+            if fresh is not None:
+                parsed["goals"] = fresh
+                self._goals_record = record = (now, values["goals"])
+                self._goals_failed_at = None
+                sources["goals"] = SourceStatus(ok=True, updated=now)
+            else:
+                goals_error = "bad_reply"
+        elif goals_due:
+            goals_error = "waiting" if paused else _error_kind(errors.get("goals"))
+        elif goals_retry_wait:
+            # Still the failure from the last attempt, until the retry.
+            goals_error = self._goals_fail_kind
+        if "goals" not in sources:
+            if goals_error is not None and not paused and not goals_retry_wait:
+                self._goals_failed_at = now
+                self._goals_fail_kind = goals_error
+            kept_goals = (
+                self._parse_goals(record[1], target_date)
+                if record is not None and now - record[0] <= GOALS_MAX_AGE
+                else None
+            )
+            if kept_goals is not None:
+                assert record is not None
+                parsed["goals"] = kept_goals
+                sources["goals"] = SourceStatus(
+                    ok=goals_error is None,
+                    updated=record[0],
+                    error=goals_error,
+                    stale=goals_error is not None,
+                )
+            else:
+                sources["goals"] = SourceStatus(
+                    ok=False,
+                    updated=record[0] if record else None,
+                    error=goals_error or "skipped",
+                )
+
+        for name in ("diary", "water"):
             kind: str | None = None
             if name in values:
                 try:
                     parsed[name] = self._parse(name, values[name], target_date)
-                except (
-                    ArithmeticError,
-                    AttributeError,
-                    LookupError,
-                    TypeError,
-                    ValueError,
-                ):
+                except _PARSE_ERRORS:
                     kind = "bad_reply"
+            elif paused:
+                kind = "waiting"
             elif name == "water" and water_paused:
-                kind = "throttled"
+                kind = self._water_wait_kind
             else:
                 kind = _error_kind(errors.get(name))
 
-            if kind is None and name == "goals" and name not in answered:
-                assert record is not None
-                failed = _error_kind(errors.get(name)) if goals_due else None
-                sources[name] = SourceStatus(
-                    ok=failed is None,
-                    updated=record[0],
-                    error=failed,
-                    stale=failed is not None,
-                )
-                continue
             if kind is None:
                 self._good[name] = (target_date, now, parsed[name])
                 sources[name] = SourceStatus(ok=True, updated=now)
@@ -417,8 +505,11 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                     ok=False, updated=kept[1] if kept else None, error=kind
                 )
 
-        if not any(sources[name].ok for name in answered):
+        if not paused and not any(sources[name].ok for name in answered):
+            # Nothing answered: wait before asking again, however often
+            # setup is retried in the meantime.
             self._pauses.setdefault(all_key, now + OUTAGE_PAUSE)
+        if not any(status.has_value for status in sources.values()):
             raise UpdateFailed(
                 "MyFitnessPal did not answer: "
                 + ", ".join(f"{name} {sources[name].error}" for name in SOURCES)

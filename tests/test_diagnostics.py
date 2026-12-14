@@ -233,10 +233,13 @@ async def test_output_describes_a_good_update(hass, setup):
     assert data["has_goal_adjustment_calories"] is True
 
 
-async def test_a_failed_source_shows_its_error_and_that_it_is_stale(hass, setup):
+async def test_a_failed_source_shows_its_error_and_that_it_is_stale(
+    hass, setup, freezer
+):
     client = _client()
     entry = await setup(client)
     client.water_ml.side_effect = MfpUnavailable("down")
+    freezer.tick(timedelta(minutes=1))
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
 
@@ -274,6 +277,7 @@ async def test_a_wait_on_all_updates_is_reported(hass, setup, freezer):
     client = _client()
     entry = await setup(client)
     client.diary.side_effect = MfpThrottled("slow down", 7200)
+    freezer.tick(timedelta(minutes=1))
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
 
@@ -281,8 +285,10 @@ async def test_a_wait_on_all_updates_is_reported(hass, setup, freezer):
     coordinator = result["coordinator"]
 
     assert coordinator["updates_waiting"] is True
-    assert coordinator["updates_waiting_until"] == "2026-03-10T14:00:00+00:00"
-    assert coordinator["last_update_success"] is False
+    assert coordinator["updates_waiting_until"] == "2026-03-10T14:01:00+00:00"
+    # The diary from setup is kept while the wait lasts.
+    assert coordinator["last_update_success"] is True
+    assert coordinator["sources"]["diary"]["error"] == "throttled"
     _assert_nothing_personal(text)
 
     freezer.tick(timedelta(hours=3))
@@ -322,9 +328,11 @@ async def test_the_shown_date_is_reported_only_as_whether_it_is_today(
     _assert_nothing_personal(text)
 
 
-async def test_it_works_after_every_read_failed(hass, setup):
+async def test_it_works_after_every_read_failed(hass, setup, freezer):
     client = _client()
     entry = await setup(client)
+    # Long enough that no kept value is left to show.
+    freezer.tick(timedelta(hours=13))
     for name in ("diary", "water_ml"):
         getattr(client, name).side_effect = MfpUnavailable("down")
     entry.runtime_data.request_goals()

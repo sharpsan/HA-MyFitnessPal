@@ -18,6 +18,9 @@ When things go wrong the integration asks less, not more:
 
 - After "too many requests" or "forbidden" from the diary or goals, nothing is asked for at least an hour, and as long as MyFitnessPal says, up to a day. From the water host, only water waits.
 - When nothing answers at all, nothing is asked for the next 14 minutes, however often Home Assistant retries the setup.
+- Nothing asks more than once a minute, and only one update runs at a time. The first update of a new day is the one exception.
+- After a refused sign-in nothing is asked until the user has signed in again.
+- A failed goals read, or a refused or unusable water read, is tried again after an hour.
 - When renewing the sign-in fails, the rest of that update's reads are skipped, because each would only repeat the failed renewal.
 
 ### Food diary

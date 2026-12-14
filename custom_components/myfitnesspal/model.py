@@ -259,9 +259,11 @@ def _sum_totals(entries: list[dict[str, Any]]) -> dict[str, float]:
     energy_unknown = False
     for entry in entries:
         contents = entry.get("nutritional_contents") or {}
-        if contents.get("energy") is not None and _energy_value(
-            contents["energy"]
-        ) is None:
+        energy = contents.get("energy")
+        if isinstance(energy, dict) and energy.get("value") is None:
+            # No value at all is a food without calories, like a bare null.
+            energy = None
+        if energy is not None and _energy_value(energy) is None:
             energy_unknown = True
         for key, value in _normalize_nutrients(contents).items():
             totals[key] = totals.get(key, 0.0) + value

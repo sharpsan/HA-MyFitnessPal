@@ -10,7 +10,11 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.util import dt as dt_util
 
-from custom_components.myfitnesspal.client import MfpThrottled, MfpUnavailable
+from custom_components.myfitnesspal.client import (
+    MfpRejected,
+    MfpThrottled,
+    MfpUnavailable,
+)
 from custom_components.myfitnesspal.const import (
     CONF_SLOWER_OVERNIGHT,
     CONF_UPDATE_INTERVAL,
@@ -195,7 +199,7 @@ async def test_the_outage_wait_stays_fourteen_minutes(hass, setup, freezer):  # 
     client.diary.side_effect = MfpUnavailable("down")
     client.water_ml.side_effect = MfpUnavailable("down")
     await _refresh(hass, entry)
-    assert entry.runtime_data.last_update_success is False
+    assert entry.runtime_data.data.sources["diary"].error == "unavailable"
     client.reset_mock()
 
     freezer.tick(timedelta(minutes=13, seconds=59))
@@ -345,6 +349,20 @@ async def test_the_midnight_refresh_respects_a_wait(hass, setup, freezer):  # no
     await _fire(hass, freezer, _local_midnight_utc())
 
     assert client.method_calls == []
+
+
+async def test_the_midnight_refresh_asks_nothing_after_a_refusal(hass, setup, freezer):  # noqa: F811
+    client = _client()
+    entry = await setup(client, tz=STOCKHOLM, start=BEFORE_MIDNIGHT, midnight=True)
+    client.diary.side_effect = MfpRejected("refused")
+    await _refresh(hass, entry)
+    client.diary.side_effect = None
+    client.reset_mock()
+
+    await _fire(hass, freezer, _local_midnight_utc())
+
+    assert client.method_calls == []
+    assert entry.runtime_data.last_update_success is False
 
 
 async def test_the_midnight_refresh_is_removed_on_unload(hass, setup, freezer):  # noqa: F811

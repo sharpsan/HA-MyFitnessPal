@@ -80,7 +80,7 @@ Exercise entries arrive in the same request as the food diary, so they add no My
 
 Open the integration in **Settings → Devices & services**, then **Configure**.
 
-- **Minutes between updates**: 15, 30 or 60. The default is 15, which is also the fastest the integration will ever ask MyFitnessPal; a hand-edited value outside these three is ignored in favor of 15.
+- **Minutes between updates**: 15, 30 or 60. The default is 15, which is also the shortest scheduled interval (the Refresh button and the midnight refresh come on top, and nothing asks MyFitnessPal more than once a minute); a hand-edited value outside these three is ignored in favor of 15.
 - **Update hourly from 00:00 to 06:00**: on by default. Between midnight and 06:00 in Home Assistant's time zone, updates happen once an hour instead of at the interval above. The first daytime update comes at 06:00 or within one interval after it, not up to an hour later. If the interval is already 60 minutes this changes nothing.
 
 Changing an option does not reload the integration and does not ask MyFitnessPal anything: the new values apply from the next scheduled update.
@@ -244,7 +244,7 @@ This integration uses an unofficial MyFitnessPal API, so upstream API changes ma
 
 ## Troubleshooting
 
-Download diagnostics from the integration's page (**Settings → Devices & services → MyFitnessPal → ⋮ → Download diagnostics**) to attach to a bug report. It shows versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, dates or values.
+Download diagnostics from the integration's page (**Settings → Devices & services → MyFitnessPal → ⋮ → Download diagnostics**) to attach to a bug report. It shows versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, diary dates or values (it does show when the integration last updated).
 
 ## License
 

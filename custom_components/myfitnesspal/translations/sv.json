@@ -35,7 +35,7 @@
     "step": {
       "init": {
         "title": "Alternativ för MyFitnessPal",
-        "description": "MyFitnessPal tillfrågas aldrig oftare än var 15:e minut. Ändringar gäller från nästa uppdatering.",
+        "description": "Schemalagda uppdateringar sker aldrig oftare än var 15:e minut. Ändringar gäller från nästa uppdatering.",
         "data": {
           "update_interval": "Minuter mellan uppdateringar",
           "slower_overnight": "Uppdatera varje timme kl. 00:00–06:00"

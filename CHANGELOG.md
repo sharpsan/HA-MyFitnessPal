@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add a diagnostics download: versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, dates or values, so it is safe to attach to a bug report.
+- Add a diagnostics download: versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, diary dates or values, so it is safe to attach to a bug report.
 - Add Calorie goal and Calories remaining sensors (the remaining amount is negative when over the goal), and disabled-by-default goal and remaining sensors for carbohydrates, protein and fat. They read data already fetched and add no requests. The existing sensors and attributes are unchanged.
 - The MyFitnessPal device is now shown as a service rather than a hardware device.
 - Add options: minutes between updates (15, 30 or 60; 15 is the default and the fastest) and, on by default, hourly updates from 00:00 to 06:00 in Home Assistant's time zone, with the first daytime update at 06:00 or within one interval after it. Changing them does not reload the integration or make a request; they apply from the next scheduled update.
@@ -10,13 +10,17 @@
 - Add a Refresh button that reads the diary, the water and the goals at once. It works once a minute at most and makes no request during a wait; it stays available when the last update failed.
 - This project now continues separately from the original HA-MyFitnessPal, starting from its 0.4.0 release. Documentation and issue links point to `sharpsan/HA-MyFitnessPal`; HACS users add that URL as the custom repository.
 - Read the food and exercise diaries in one request, so a normal update makes three requests to MyFitnessPal where it made four (plus two to renew the sign-in about once an hour, as before).
+- Ask MyFitnessPal at most once a minute and run one update at a time, whatever asks for it (the schedule, the Refresh button, the midnight refresh or an `update_entity` service call). The first update of a new day is the one exception.
+- After MyFitnessPal refuses the sign-in, ask nothing more until you have signed in again.
+- A goals read that fails is tried again after an hour, not on every update; a water read that is refused or unusable likewise.
+- When nothing answers, or during a wait, sensors keep their last values from the same day for up to an hour before becoming unavailable.
 - Read the goals at start and then at most every six hours, not on every update. A normal update is now two requests (diary and water). A goal changed in MyFitnessPal can take up to six hours to appear; reloading the integration reads it at once.
 - When MyFitnessPal does not answer at all, wait 14 minutes before asking again, even while Home Assistant retries the setup every minute or so.
 - A "too many requests" or "forbidden" answer from the water host pauses only the water reading; a refusal from that host alone no longer asks for a new sign-in.
 - Declare the minimum Home Assistant version, 2025.3.0, so HACS refuses older installations instead of failing at start-up.
 - The water sensor is unavailable, not unknown, when its reading fails and no recent value is kept.
 - Stop asking for a new sign-in when MyFitnessPal is merely unreachable. Only a refused token or refused credentials start reauthentication; outages, timeouts and server errors are retried at the next update.
-- Wait at least an hour, and as long as MyFitnessPal asks for up to a day, after it answers "too many requests" or "forbidden". No request is made during the wait, and the sensors are unavailable until it ends.
+- Wait at least an hour, and as long as MyFitnessPal asks for up to a day, after it answers "too many requests" or "forbidden". No request is made during the wait; the sensors keep their last values from the same day for up to an hour, then become unavailable until it ends.
 - Keep each kind of data independent: a failed diary, goals or water read no longer fails the others. A read that fails keeps its last value from the same day for up to an hour, then its sensors become unavailable or unknown.
 - Save a renewed sign-in token after every update, including failed ones.
 - Close the HTTP clients when setup fails.
