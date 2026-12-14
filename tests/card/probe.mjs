@@ -53,17 +53,17 @@ test("the picker's stub config needs no entity IDs and no language", () => {
   assert.deepEqual(CardClass.getStubConfig({}, [], []), {});
 });
 
-test("known defect: every render replaces the whole shadow DOM, and no aria-expanded", () => {
+test("a render keeps the existing shadow DOM, and the meal header says whether it is expanded", () => {
   const entries = [{ id: "a", meal: "Breakfast", food: "Example", nutrients: { energy: 100 } }];
   const card = open(dayMessage({ meals: mealsOf(entries) }));
   const before = q(card, ".stack");
   const header = q(card, "[data-meal-key]");
+  assert.equal(header.getAttribute("aria-expanded"), "false");
   click(card, "[data-meal-key]");
-  const after = q(card, ".stack");
-  assert.notEqual(after, before);
-  assert.equal(before.isConnected, false);
-  assert.equal(header.isConnected, false);
-  assert.doesNotMatch(card.shadowRoot.innerHTML, /aria-expanded/);
+  assert.equal(q(card, ".stack"), before);
+  assert.equal(q(card, "[data-meal-key]"), header);
+  assert.equal(header.isConnected, true);
+  assert.equal(header.getAttribute("aria-expanded"), "true");
   unmount(card);
 });
 

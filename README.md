@@ -197,6 +197,15 @@ Earlier versions asked for `nutrition_entity` and `exercise_entity`. They are no
 
 The card shows a short message instead of the day while it waits for data, when the integration is not set up or no account is loaded, when several accounts are set up and none is chosen, and when the integration holds no data. If the diary or the exercise data is unknown, that section says so instead of showing an empty list. When the feed cannot be reached, the card tries again every 30 seconds; that never asks MyFitnessPal for anything.
 
+The card takes its text sizes, text colors, dividers, background and corner radius from your Home Assistant theme. The colors of the progress bars are the card's own; change them in a theme or with card-mod by setting these custom properties:
+
+| Property | Default | Used for |
+| --- | --- | --- |
+| `--mfp-calories-color` | `#18bdf2` | Calories bar |
+| `--mfp-carbs-color` | `#00c9bd` | Carbohydrates bar |
+| `--mfp-fat-color` | `#cc62df` | Fat bar |
+| `--mfp-protein-color` | `#ffac18` | Protein bar |
+
 `show_nutrition_details: false` hides the dynamic secondary nutrient section entirely. When enabled, the section is present but starts collapsed for a more compact overview.
 
 See [`examples/lovelace-ha-myfitnesspal-card.yaml`](examples/lovelace-ha-myfitnesspal-card.yaml) for the first-party card example.

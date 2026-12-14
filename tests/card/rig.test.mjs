@@ -42,15 +42,15 @@ test("a click on a meal header expands the meal", () => {
   unmount(card);
 });
 
-test("known defect: a click re-renders everything, so the focused header is dropped", () => {
+test("a click on a focused header keeps the header and its focus", () => {
   const card = mountFed();
   const header = q(card, "[data-meal-key]");
   header.focus();
   assert.equal(activeElement(card), header);
   click(card, "[data-meal-key]");
-  assert.equal(header.isConnected, false);
-  assert.equal(activeElement(card), null);
-  assert.notEqual(q(card, "[data-meal-key]"), header);
+  assert.equal(header.isConnected, true);
+  assert.equal(activeElement(card), header);
+  assert.equal(q(card, "[data-meal-key]"), header);
   unmount(card);
 });
 

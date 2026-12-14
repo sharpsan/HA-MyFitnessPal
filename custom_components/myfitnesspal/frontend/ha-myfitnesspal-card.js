@@ -373,14 +373,26 @@ class HAMyFitnessPalCard extends HTMLElement {
     };
   }
 
-  _progressBar(value, goal, className, large = false) {
+  _progressBar(value, goal, className, large = false, label = "", unit = "") {
     const progress = this._progress(value, goal);
     const classes = ["track", large ? "large-track" : "", progress.over ? "over-goal" : ""]
       .filter(Boolean)
       .join(" ");
 
+    // Only a bar with a known value and goal says anything to a screen reader.
+    const current = this._number(value);
+    const target = this._number(goal);
+    let semantics = ' aria-hidden="true"';
+    if (Number.isFinite(current) && Number.isFinite(target) && target > 0) {
+      const now = Math.min(target, Math.max(0, current));
+      const text = `${this._formatNumber(current)} / ${this._formatNumber(target)}${unit ? ` ${unit}` : ""}`;
+      semantics =
+        ` role="progressbar" aria-label="${this._escape(label)}" aria-valuemin="0"` +
+        ` aria-valuemax="${target}" aria-valuenow="${now}" aria-valuetext="${this._escape(text)}"`;
+    }
+
     return `
-      <div class="${classes}">
+      <div class="${classes}"${semantics}>
         <div class="fill ${className}-fill" style="width:${progress.primary}%"></div>
         ${progress.over ? `<div class="overflow-fill ${className}-overflow" style="width:${progress.overflow}%"></div>` : ""}
       </div>`;
@@ -507,7 +519,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     const remainingLabel = Number.isFinite(left) && left < 0 ? t.over : t.remaining;
 
     return `
-      <ha-card class="mfp-card calories-card">
+      <ha-card class="mfp-card calories-card" data-key="calories">
         <div class="calories-title-row">
           <img class="brand-icon" src="${HA_MFP_ICON_URL}" alt="MyFitnessPal">
           <div class="calories-title">${t.caloriesTitle}</div>
@@ -516,7 +528,7 @@ class HAMyFitnessPalCard extends HTMLElement {
           <div><span class="main-value">${valueText}</span><span class="muted"> / ${goalText}</span></div>
           <div><span class="remaining-value">${remainingText}</span><span class="muted"> ${remainingLabel}</span></div>
         </div>
-        ${this._progressBar(value, goal, "calories", true)}
+        ${this._progressBar(value, goal, "calories", true, t.caloriesTitle, "kcal")}
       </ha-card>`;
   }
 
@@ -527,10 +539,10 @@ class HAMyFitnessPalCard extends HTMLElement {
     const goalText = Number.isFinite(goalNumber) ? this._formatNumber(goalNumber) : "–";
 
     return `
-      <div class="macro-item">
+      <div class="macro-item" data-key="${className}">
         <div class="macro-title">${label}</div>
         <div class="macro-value">${valueText} <span>/ ${goalText}</span></div>
-        ${this._progressBar(valueNumber, goalNumber, className)}
+        ${this._progressBar(valueNumber, goalNumber, className, false, label, "g")}
       </div>`;
   }
 
@@ -541,7 +553,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     const goals = attrs.goals || {};
 
     return `
-      <ha-card class="mfp-card macros-card">
+      <ha-card class="mfp-card macros-card" data-key="macros">
         <div class="macro-grid">
           ${this._macroBlock(t.carbohydrates, totals.carbohydrates, goals.carbohydrates, "carbs")}
           ${this._macroBlock(t.fat, totals.fat, goals.fat, "fat")}
@@ -550,9 +562,9 @@ class HAMyFitnessPalCard extends HTMLElement {
       </ha-card>`;
   }
 
-  _smallValue(label, valueText, goalText = "") {
+  _smallValue(label, valueText, goalText = "", key = label) {
     return `
-      <div class="small-item">
+      <div class="small-item" data-key="${this._escape(key)}">
         <div class="small-title">${label}</div>
         <div class="small-value">${valueText}${goalText ? `<span>${goalText}</span>` : ""}</div>
       </div>`;
@@ -577,11 +589,11 @@ class HAMyFitnessPalCard extends HTMLElement {
     const sugarGoalText = Number.isFinite(sugarGoal) ? ` / ${this._formatNumber(sugarGoal)} g` : "";
 
     return `
-      <ha-card class="mfp-card small-card">
+      <ha-card class="mfp-card small-card" data-key="small">
         <div class="small-grid">
-          ${this._smallValue(t.water, waterText)}
-          ${this._smallValue(t.fiber, fiberText, fiberGoalText)}
-          ${this._smallValue(t.sugar, sugarText, sugarGoalText)}
+          ${this._smallValue(t.water, waterText, "", "water")}
+          ${this._smallValue(t.fiber, fiberText, fiberGoalText, "fiber")}
+          ${this._smallValue(t.sugar, sugarText, sugarGoalText, "sugar")}
         </div>
       </ha-card>`;
   }
@@ -606,7 +618,7 @@ class HAMyFitnessPalCard extends HTMLElement {
       const value = this._number(totals[key]);
       if (!Number.isFinite(value)) return [];
       return [
-        `<div class="nutrition-detail-row"><span>${label}</span><b>${this._formatNumber(value, decimals)} ${unit}</b></div>`,
+        `<div class="nutrition-detail-row" data-key="${key}"><span>${label}</span><b>${this._formatNumber(value, decimals)} ${unit}</b></div>`,
       ];
     });
 
@@ -614,12 +626,12 @@ class HAMyFitnessPalCard extends HTMLElement {
 
     const expanded = this._nutritionDetailsExpanded;
     return `
-      <ha-card class="mfp-card nutrition-details-card ${expanded ? "expanded" : ""}">
-        <button class="nutrition-details-toggle" type="button" data-action="toggle-nutrition-details">
+      <ha-card class="mfp-card nutrition-details-card ${expanded ? "expanded" : ""}" data-key="nutrition-details">
+        <button class="nutrition-details-toggle" type="button" data-action="toggle-nutrition-details" aria-expanded="${expanded}"${expanded ? ' aria-controls="mfp-nutrition-details-body"' : ""}>
           <span>${t.nutritionDetails}</span>
-          <span class="nutrition-details-summary">${rows.length} ${t.nutrientValues}<span class="chevron">⌄</span></span>
+          <span class="nutrition-details-summary">${rows.length} ${t.nutrientValues}<span class="chevron" aria-hidden="true">⌄</span></span>
         </button>
-        ${expanded ? `<div class="nutrition-details-body">${rows.join("")}</div>` : ""}
+        ${expanded ? `<div class="nutrition-details-body" id="mfp-nutrition-details-body">${rows.join("")}</div>` : ""}
       </ha-card>`;
   }
 
@@ -640,7 +652,7 @@ class HAMyFitnessPalCard extends HTMLElement {
         return sum + (Number.isFinite(value) ? value : 0);
       }, 0);
 
-      const foods = group.items.map((item) => {
+      const foods = group.items.map((item, index) => {
         const kcal = this._number(item?.nutrients?.energy);
         const foodName = this._escape(item?.food || t.unknownFood);
         const brand = item?.brand ? this._escape(item.brand) : "";
@@ -649,7 +661,7 @@ class HAMyFitnessPalCard extends HTMLElement {
         const kcalText = Number.isFinite(kcal) ? `${this._formatNumber(kcal)} kcal` : "–";
 
         return `
-          <div class="food-item">
+          <div class="food-item" data-key="${this._escape(`food:${item?.id || index}`)}">
             <div class="food-copy">
               <div class="food-name">${foodName}</div>
               ${meta ? `<div class="food-meta">${meta}</div>` : ""}
@@ -659,17 +671,17 @@ class HAMyFitnessPalCard extends HTMLElement {
       }).join("");
 
       return `
-        <div class="expand-row ${expanded ? "expanded" : ""}">
-          <button class="expand-head meal-toggle" type="button" data-meal-key="${this._escape(key)}">
+        <div class="expand-row ${expanded ? "expanded" : ""}" data-key="${this._escape(`meal:${key}`)}">
+          <button class="expand-head meal-toggle" type="button" data-meal-key="${this._escape(key)}" aria-expanded="${expanded}"${expanded ? ` aria-controls="${this._bodyId("meal", key)}"` : ""}>
             <span>${this._escape(group.info.label)}</span>
-            <span class="summary-right">${this._formatNumber(mealKcal)} kcal <span class="chevron">⌄</span></span>
+            <span class="summary-right">${this._formatNumber(mealKcal)} kcal <span class="chevron" aria-hidden="true">⌄</span></span>
           </button>
-          ${expanded ? `<div class="expand-body">${foods}</div>` : ""}
+          ${expanded ? `<div class="expand-body" id="${this._bodyId("meal", key)}">${foods}</div>` : ""}
         </div>`;
     }).join("");
 
     return `
-      <ha-card class="mfp-card">
+      <ha-card class="mfp-card" data-key="diary">
         <div class="section-header">
           <span>${t.diary}</span>
           ${groups.length ? `<button class="header-action" type="button" data-action="toggle-all-meals">${allExpanded ? t.hideAll : t.showAll}</button>` : ""}
@@ -733,7 +745,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     }
 
     return rows
-      .map(([label, value]) => `<div class="detail-row"><span>${this._escape(label)}</span><b>${this._escape(value)}</b></div>`)
+      .map(([label, value]) => `<div class="detail-row" data-key="${this._escape(label)}"><span>${this._escape(label)}</span><b>${this._escape(value)}</b></div>`)
       .join("");
   }
 
@@ -741,7 +753,7 @@ class HAMyFitnessPalCard extends HTMLElement {
     const t = this._t();
     if (!exerciseEntity) {
       return `
-      <ha-card class="mfp-card">
+      <ha-card class="mfp-card" data-key="training">
         <div class="section-header training-header">
           <span>${t.training}</span>
         </div>
@@ -771,17 +783,17 @@ class HAMyFitnessPalCard extends HTMLElement {
       const name = this._escape(item?.name || fallbackName);
 
       return `
-        <div class="expand-row ${expanded ? "expanded" : ""}">
-          <button class="expand-head workout-toggle" type="button" data-workout-key="${this._escape(key)}">
+        <div class="expand-row ${expanded ? "expanded" : ""}" data-key="${this._escape(`workout:${key}`)}">
+          <button class="expand-head workout-toggle" type="button" data-workout-key="${this._escape(key)}" aria-expanded="${expanded}"${expanded ? ` aria-controls="${this._bodyId("workout", key)}"` : ""}>
             <span class="workout-name">${name}</span>
-            <span class="summary-right">${this._escape(this._workoutSummary(item))} <span class="chevron">⌄</span></span>
+            <span class="summary-right">${this._escape(this._workoutSummary(item))} <span class="chevron" aria-hidden="true">⌄</span></span>
           </button>
-          ${expanded ? `<div class="training-body">${this._workoutDetails(item)}</div>` : ""}
+          ${expanded ? `<div class="training-body" id="${this._bodyId("workout", key)}">${this._workoutDetails(item)}</div>` : ""}
         </div>`;
     }).join("");
 
     return `
-      <ha-card class="mfp-card">
+      <ha-card class="mfp-card" data-key="training">
         <div class="section-header training-header">
           <span>${t.training}</span>
           <div class="training-header-right">
@@ -797,545 +809,550 @@ class HAMyFitnessPalCard extends HTMLElement {
 
   _styles() {
     return `
-      <style>
-        :host {
-          display: block;
-          color: var(--primary-text-color);
-        }
+      :host {
+        display: block;
+        color: var(--primary-text-color);
+        font-family: var(--ha-font-family-body, inherit);
+      }
 
-        .stack {
-          display: grid;
-          gap: 10px;
-        }
+      .stack {
+        display: grid;
+        gap: 10px;
+      }
 
-        .mfp-card {
-          padding: 20px 22px 22px;
-          border-radius: var(--ha-card-border-radius, 22px);
-          background: var(--ha-card-background, var(--card-background-color));
-          box-shadow: var(--ha-card-box-shadow, none);
-        }
+      button:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: -2px;
+      }
 
+      .mfp-card {
+        padding: 20px 22px 22px;
+        border-radius: var(--ha-card-border-radius, 22px);
+        background: var(--ha-card-background, var(--card-background-color, #fff));
+        box-shadow: var(--ha-card-box-shadow, none);
+      }
+
+      .calories-card {
+        padding: 26px 28px 24px;
+        border-radius: var(--ha-card-border-radius, 28px);
+      }
+
+      .calories-title-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 18px;
+      }
+
+      .brand-icon {
+        width: 30px;
+        height: 30px;
+        flex: 0 0 30px;
+        object-fit: contain;
+        border-radius: 7px;
+      }
+
+      .calories-title {
+        font-size: 22px;
+        font-weight: 500;
+        margin: 0;
+      }
+
+      .calories-line {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 18px;
+        margin-bottom: 18px;
+      }
+
+      .main-value {
+        font-size: 30px;
+        font-weight: 700;
+      }
+
+      .remaining-value {
+        font-size: 28px;
+        font-weight: 700;
+      }
+
+      .muted {
+        font-size: 22px;
+        color: var(--secondary-text-color);
+      }
+
+      .track {
+        position: relative;
+        width: 100%;
+        height: 14px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: color-mix(in srgb, var(--primary-text-color) 18%, transparent);
+      }
+
+      .fill,
+      .overflow-fill {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        transition: width .35s ease;
+      }
+
+      .fill {
+        left: 0;
+        border-radius: inherit;
+      }
+
+      .overflow-fill {
+        right: 0;
+        box-sizing: border-box;
+        border-radius: 0 999px 999px 0;
+        box-shadow: -4px 0 0 var(--ha-card-background, var(--card-background-color, #fff));
+      }
+
+      .over-goal .fill {
+        border-radius: 999px 0 0 999px;
+      }
+
+      .calories-fill { background: var(--mfp-calories-color, #18bdf2); }
+      .carbs-fill { background: var(--mfp-carbs-color, #00c9bd); }
+      .fat-fill { background: var(--mfp-fat-color, #cc62df); }
+      .protein-fill { background: var(--mfp-protein-color, #ffac18); }
+
+      .calories-overflow {
+        background: repeating-linear-gradient(
+          135deg,
+          var(--mfp-calories-color, #18bdf2) 0 6px,
+          color-mix(in srgb, var(--mfp-calories-color, #18bdf2) 22%, var(--ha-card-background, var(--card-background-color, #fff))) 6px 12px
+        );
+      }
+
+      .carbs-overflow {
+        background: repeating-linear-gradient(
+          135deg,
+          var(--mfp-carbs-color, #00c9bd) 0 6px,
+          color-mix(in srgb, var(--mfp-carbs-color, #00c9bd) 22%, var(--ha-card-background, var(--card-background-color, #fff))) 6px 12px
+        );
+      }
+
+      .fat-overflow {
+        background: repeating-linear-gradient(
+          135deg,
+          var(--mfp-fat-color, #cc62df) 0 6px,
+          color-mix(in srgb, var(--mfp-fat-color, #cc62df) 22%, var(--ha-card-background, var(--card-background-color, #fff))) 6px 12px
+        );
+      }
+
+      .protein-overflow {
+        background: repeating-linear-gradient(
+          135deg,
+          var(--mfp-protein-color, #ffac18) 0 6px,
+          color-mix(in srgb, var(--mfp-protein-color, #ffac18) 22%, var(--ha-card-background, var(--card-background-color, #fff))) 6px 12px
+        );
+      }
+
+      .macros-card {
+        padding: 24px 26px 26px;
+        border-radius: var(--ha-card-border-radius, 28px);
+      }
+
+      .macro-grid,
+      .small-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 22px;
+      }
+
+      .macro-title,
+      .small-title {
+        font-size: var(--ha-font-size-l, 16px);
+        color: var(--secondary-text-color);
+        margin-bottom: 7px;
+      }
+
+      .macro-value,
+      .small-value {
+        font-size: var(--ha-font-size-xl, 20px);
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .macro-value {
+        margin-bottom: 16px;
+      }
+
+      .macro-value span,
+      .small-value span {
+        font-weight: 400;
+        color: var(--secondary-text-color);
+      }
+
+      .small-card {
+        padding: 20px 26px;
+      }
+
+      .nutrition-details-card {
+        padding: 0;
+        overflow: hidden;
+      }
+
+      .nutrition-details-toggle {
+        appearance: none;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 18px 24px;
+        cursor: pointer;
+        text-align: left;
+        font: inherit;
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      .nutrition-details-card.expanded .nutrition-details-toggle {
+        border-bottom: 1px solid var(--divider-color, color-mix(in srgb, var(--primary-text-color) 14%, transparent));
+      }
+
+      .nutrition-details-summary {
+        flex: 0 0 auto;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--secondary-text-color);
+        white-space: nowrap;
+      }
+
+      .nutrition-details-body {
+        padding: 4px 24px 16px;
+      }
+
+      .nutrition-detail-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 7px 0;
+        font-size: 15px;
+      }
+
+      .nutrition-detail-row + .nutrition-detail-row {
+        border-top: 1px solid var(--divider-color, color-mix(in srgb, var(--primary-text-color) 14%, transparent));
+      }
+
+      .nutrition-detail-row span {
+        color: var(--secondary-text-color);
+      }
+
+      .nutrition-detail-row b {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .section-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 12px;
+        font-size: var(--ha-font-size-xl, 20px);
+        font-weight: 600;
+      }
+
+      .header-action {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--primary-color);
+        font: inherit;
+        font-size: var(--ha-font-size-m, 14px);
+        font-weight: 500;
+        padding: 5px 2px;
+        cursor: pointer;
+      }
+
+      .training-header-right {
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 12px;
+      }
+
+      .training-summary {
+        font-size: 13px;
+        font-weight: 400;
+        color: var(--secondary-text-color);
+        white-space: nowrap;
+      }
+
+      .expand-row {
+        border-radius: 15px;
+        background: color-mix(in srgb, var(--primary-text-color) 4.5%, transparent);
+        overflow: hidden;
+      }
+
+      .expand-row + .expand-row {
+        margin-top: 10px;
+      }
+
+      .expand-head {
+        appearance: none;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 15px 16px;
+        cursor: pointer;
+        text-align: left;
+        font: inherit;
+        font-size: var(--ha-font-size-l, 16px);
+        font-weight: 600;
+      }
+
+      .expanded .expand-head {
+        border-bottom: 1px solid var(--divider-color, color-mix(in srgb, var(--primary-text-color) 14%, transparent));
+      }
+
+      .summary-right {
+        flex: 0 0 auto;
+        font-size: var(--ha-font-size-m, 14px);
+        font-weight: 500;
+        color: var(--secondary-text-color);
+        white-space: nowrap;
+      }
+
+      .chevron {
+        display: inline-block;
+        margin-left: 7px;
+        opacity: .45;
+        transition: transform .16s ease;
+      }
+
+      .expanded .chevron {
+        transform: rotate(180deg);
+      }
+
+      .workout-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .expand-body {
+        padding: 2px 16px 10px;
+      }
+
+      .food-item {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 11px 0;
+      }
+
+      .food-item + .food-item,
+      .detail-row + .detail-row {
+        border-top: 1px solid var(--divider-color, color-mix(in srgb, var(--primary-text-color) 10%, transparent));
+      }
+
+      .food-copy {
+        min-width: 0;
+        text-align: left;
+      }
+
+      .food-name {
+        font-size: 15px;
+        font-weight: 500;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .food-meta {
+        margin-top: 3px;
+        font-size: 13px;
+        color: var(--secondary-text-color);
+      }
+
+      .food-kcal {
+        font-size: var(--ha-font-size-m, 14px);
+        color: var(--secondary-text-color);
+        white-space: nowrap;
+      }
+
+      .training-body {
+        padding: 5px 16px 10px;
+      }
+
+      .detail-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 7px 0;
+        font-size: var(--ha-font-size-m, 14px);
+      }
+
+      .detail-row span {
+        color: var(--secondary-text-color);
+      }
+
+      .detail-row b {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .empty {
+        color: var(--secondary-text-color);
+        padding: 8px 0;
+      }
+
+      .config-error,
+      .state-message {
+        padding: 20px 22px;
+      }
+
+      .config-error {
+        color: var(--error-color, #db4437);
+      }
+
+      .state-message {
+        color: var(--secondary-text-color);
+      }
+
+      @media (max-width: 520px) {
         .calories-card {
-          padding: 26px 28px 24px;
-          border-radius: var(--ha-card-border-radius, 28px);
-        }
-
-        .calories-title-row {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          margin-bottom: 18px;
-        }
-
-        .brand-icon {
-          width: 30px;
-          height: 30px;
-          flex: 0 0 30px;
-          object-fit: contain;
-          border-radius: 7px;
-        }
-
-        .calories-title {
-          font-size: 22px;
-          font-weight: 500;
-          margin: 0;
-        }
-
-        .calories-line {
-          display: flex;
-          align-items: flex-end;
-          justify-content: space-between;
-          gap: 18px;
-          margin-bottom: 18px;
+          padding: 24px 22px 22px;
         }
 
         .main-value {
-          font-size: 30px;
-          font-weight: 700;
+          font-size: 27px;
         }
 
         .remaining-value {
-          font-size: 28px;
-          font-weight: 700;
+          font-size: 25px;
         }
 
         .muted {
-          font-size: 22px;
-          opacity: .42;
-        }
-
-        .track {
-          position: relative;
-          width: 100%;
-          height: 14px;
-          border-radius: 999px;
-          overflow: hidden;
-          background: color-mix(in srgb, var(--primary-text-color) 18%, transparent);
-        }
-
-        .fill,
-        .overflow-fill {
-          position: absolute;
-          top: 0;
-          bottom: 0;
-          transition: width .35s ease;
-        }
-
-        .fill {
-          left: 0;
-          border-radius: inherit;
-        }
-
-        .overflow-fill {
-          right: 0;
-          box-sizing: border-box;
-          border-radius: 0 999px 999px 0;
-          box-shadow: -4px 0 0 var(--ha-card-background, var(--card-background-color));
-        }
-
-        .over-goal .fill {
-          border-radius: 999px 0 0 999px;
-        }
-
-        .calories-fill { background: #18bdf2; }
-        .carbs-fill { background: #00c9bd; }
-        .fat-fill { background: #cc62df; }
-        .protein-fill { background: #ffac18; }
-
-        .calories-overflow {
-          background: repeating-linear-gradient(
-            135deg,
-            #18bdf2 0 6px,
-            color-mix(in srgb, #18bdf2 22%, var(--ha-card-background, var(--card-background-color))) 6px 12px
-          );
-        }
-
-        .carbs-overflow {
-          background: repeating-linear-gradient(
-            135deg,
-            #00c9bd 0 6px,
-            color-mix(in srgb, #00c9bd 22%, var(--ha-card-background, var(--card-background-color))) 6px 12px
-          );
-        }
-
-        .fat-overflow {
-          background: repeating-linear-gradient(
-            135deg,
-            #cc62df 0 6px,
-            color-mix(in srgb, #cc62df 22%, var(--ha-card-background, var(--card-background-color))) 6px 12px
-          );
-        }
-
-        .protein-overflow {
-          background: repeating-linear-gradient(
-            135deg,
-            #ffac18 0 6px,
-            color-mix(in srgb, #ffac18 22%, var(--ha-card-background, var(--card-background-color))) 6px 12px
-          );
-        }
-
-        .macros-card {
-          padding: 24px 26px 26px;
-          border-radius: var(--ha-card-border-radius, 28px);
+          font-size: 18px;
         }
 
         .macro-grid,
         .small-grid {
-          display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 22px;
+          gap: 12px;
         }
 
         .macro-title,
         .small-title {
-          font-size: 16px;
-          opacity: .72;
-          margin-bottom: 7px;
+          font-size: var(--ha-font-size-m, 14px);
         }
 
         .macro-value,
         .small-value {
-          font-size: 20px;
-          font-weight: 700;
-          white-space: nowrap;
+          font-size: 18px;
+        }
+      }
+
+      @media (max-width: 430px) {
+        .mfp-card {
+          padding: 18px 16px 20px;
         }
 
-        .macro-value {
-          margin-bottom: 16px;
+        .calories-card {
+          padding: 22px 18px 20px;
         }
 
-        .macro-value span,
-        .small-value span {
-          font-weight: 400;
-          opacity: .5;
+        .brand-icon {
+          width: 28px;
+          height: 28px;
+          flex-basis: 28px;
+        }
+
+        .calories-title {
+          font-size: var(--ha-font-size-xl, 20px);
+        }
+
+        .calories-line {
+          gap: 10px;
+        }
+
+        .main-value {
+          font-size: 24px;
+        }
+
+        .remaining-value {
+          font-size: 22px;
+        }
+
+        .muted {
+          font-size: var(--ha-font-size-l, 16px);
+        }
+
+        .macros-card {
+          padding: 20px 16px 22px;
+        }
+
+        .macro-grid,
+        .small-grid {
+          gap: 10px;
+        }
+
+        .macro-title,
+        .small-title {
+          font-size: 13px;
+        }
+
+        .macro-value,
+        .small-value {
+          font-size: var(--ha-font-size-l, 16px);
+        }
+
+        .track {
+          height: 11px;
         }
 
         .small-card {
-          padding: 20px 26px;
-        }
-
-        .nutrition-details-card {
-          padding: 0;
-          overflow: hidden;
+          padding: 18px 16px;
         }
 
         .nutrition-details-toggle {
-          appearance: none;
-          width: 100%;
-          border: 0;
-          background: transparent;
-          color: inherit;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 16px;
-          padding: 18px 24px;
-          cursor: pointer;
-          text-align: left;
-          font: inherit;
-          font-size: 18px;
-          font-weight: 600;
-        }
-
-        .nutrition-details-card.expanded .nutrition-details-toggle {
-          border-bottom: 1px solid color-mix(in srgb, var(--primary-text-color) 14%, transparent);
-        }
-
-        .nutrition-details-summary {
-          flex: 0 0 auto;
-          font-size: 13px;
-          font-weight: 500;
-          opacity: .58;
-          white-space: nowrap;
+          padding: 16px;
+          gap: 10px;
+          font-size: 17px;
         }
 
         .nutrition-details-body {
-          padding: 4px 24px 16px;
-        }
-
-        .nutrition-detail-row {
-          display: flex;
-          justify-content: space-between;
-          gap: 16px;
-          padding: 7px 0;
-          font-size: 15px;
-        }
-
-        .nutrition-detail-row + .nutrition-detail-row {
-          border-top: 1px solid color-mix(in srgb, var(--primary-text-color) 14%, transparent);
-        }
-
-        .nutrition-detail-row span {
-          opacity: .72;
-        }
-
-        .nutrition-detail-row b {
-          font-weight: 600;
-          white-space: nowrap;
+          padding: 4px 16px 14px;
         }
 
         .section-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 16px;
-          margin-bottom: 12px;
-          font-size: 20px;
-          font-weight: 600;
-        }
-
-        .header-action {
-          appearance: none;
-          border: 0;
-          background: transparent;
-          color: var(--primary-color);
-          font: inherit;
-          font-size: 14px;
-          font-weight: 500;
-          padding: 5px 2px;
-          cursor: pointer;
+          gap: 10px;
         }
 
         .training-header-right {
-          min-width: 0;
-          display: flex;
-          align-items: center;
-          justify-content: flex-end;
-          gap: 12px;
+          gap: 8px;
         }
 
         .training-summary {
-          font-size: 13px;
-          font-weight: 400;
-          opacity: .55;
-          white-space: nowrap;
-        }
-
-        .expand-row {
-          border-radius: 15px;
-          background: color-mix(in srgb, var(--primary-text-color) 4.5%, transparent);
-          overflow: hidden;
-        }
-
-        .expand-row + .expand-row {
-          margin-top: 10px;
+          display: none;
         }
 
         .expand-head {
-          appearance: none;
-          width: 100%;
-          border: 0;
-          background: transparent;
-          color: inherit;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 14px;
-          padding: 15px 16px;
-          cursor: pointer;
-          text-align: left;
-          font: inherit;
-          font-size: 16px;
-          font-weight: 600;
-        }
-
-        .expanded .expand-head {
-          border-bottom: 1px solid color-mix(in srgb, var(--primary-text-color) 14%, transparent);
+          padding: 14px 13px;
         }
 
         .summary-right {
-          flex: 0 0 auto;
-          font-size: 14px;
-          font-weight: 500;
-          opacity: .72;
-          white-space: nowrap;
-        }
-
-        .chevron {
-          display: inline-block;
-          margin-left: 7px;
-          opacity: .45;
-          transition: transform .16s ease;
-        }
-
-        .expanded .chevron {
-          transform: rotate(180deg);
-        }
-
-        .workout-name {
-          min-width: 0;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-
-        .expand-body {
-          padding: 2px 16px 10px;
-        }
-
-        .food-item {
-          display: flex;
-          align-items: flex-start;
-          justify-content: space-between;
-          gap: 16px;
-          padding: 11px 0;
-        }
-
-        .food-item + .food-item,
-        .detail-row + .detail-row {
-          border-top: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent);
-        }
-
-        .food-copy {
-          min-width: 0;
-          text-align: left;
-        }
-
-        .food-name {
-          font-size: 15px;
-          font-weight: 500;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-
-        .food-meta {
-          margin-top: 3px;
           font-size: 13px;
-          opacity: .55;
         }
-
-        .food-kcal {
-          font-size: 14px;
-          opacity: .72;
-          white-space: nowrap;
-        }
-
-        .training-body {
-          padding: 5px 16px 10px;
-        }
-
-        .detail-row {
-          display: flex;
-          justify-content: space-between;
-          gap: 16px;
-          padding: 7px 0;
-          font-size: 14px;
-        }
-
-        .detail-row span {
-          opacity: .6;
-        }
-
-        .detail-row b {
-          font-weight: 600;
-          white-space: nowrap;
-        }
-
-        .empty {
-          opacity: .6;
-          padding: 8px 0;
-        }
-
-        .config-error,
-        .state-message {
-          padding: 20px 22px;
-        }
-
-        .config-error {
-          color: var(--error-color);
-        }
-
-        .state-message {
-          opacity: .72;
-        }
-
-        @media (max-width: 520px) {
-          .calories-card {
-            padding: 24px 22px 22px;
-          }
-
-          .main-value {
-            font-size: 27px;
-          }
-
-          .remaining-value {
-            font-size: 25px;
-          }
-
-          .muted {
-            font-size: 18px;
-          }
-
-          .macro-grid,
-          .small-grid {
-            gap: 12px;
-          }
-
-          .macro-title,
-          .small-title {
-            font-size: 14px;
-          }
-
-          .macro-value,
-          .small-value {
-            font-size: 18px;
-          }
-        }
-
-        @media (max-width: 430px) {
-          .mfp-card {
-            padding: 18px 16px 20px;
-          }
-
-          .calories-card {
-            padding: 22px 18px 20px;
-          }
-
-          .brand-icon {
-            width: 28px;
-            height: 28px;
-            flex-basis: 28px;
-          }
-
-          .calories-title {
-            font-size: 20px;
-          }
-
-          .calories-line {
-            gap: 10px;
-          }
-
-          .main-value {
-            font-size: 24px;
-          }
-
-          .remaining-value {
-            font-size: 22px;
-          }
-
-          .muted {
-            font-size: 16px;
-          }
-
-          .macros-card {
-            padding: 20px 16px 22px;
-          }
-
-          .macro-grid,
-          .small-grid {
-            gap: 10px;
-          }
-
-          .macro-title,
-          .small-title {
-            font-size: 13px;
-          }
-
-          .macro-value,
-          .small-value {
-            font-size: 16px;
-          }
-
-          .track {
-            height: 11px;
-          }
-
-          .small-card {
-            padding: 18px 16px;
-          }
-
-          .nutrition-details-toggle {
-            padding: 16px;
-            gap: 10px;
-            font-size: 17px;
-          }
-
-          .nutrition-details-body {
-            padding: 4px 16px 14px;
-          }
-
-          .section-header {
-            gap: 10px;
-          }
-
-          .training-header-right {
-            gap: 8px;
-          }
-
-          .training-summary {
-            display: none;
-          }
-
-          .expand-head {
-            padding: 14px 13px;
-          }
-
-          .summary-right {
-            font-size: 13px;
-          }
-        }
-      </style>`;
+      }
+    `;
   }
 
   _render() {
@@ -1343,7 +1360,7 @@ class HAMyFitnessPalCard extends HTMLElement {
 
     const t = this._t();
     const state = (className, message) => {
-      this.shadowRoot.innerHTML = `${this._styles()}<ha-card class="${className}">${message}</ha-card>`;
+      this._paint(`<ha-card class="${className}" data-key="state">${message}</ha-card>`);
     };
 
     if (this._error) {
@@ -1377,7 +1394,126 @@ class HAMyFitnessPalCard extends HTMLElement {
         ? this._renderTraining(exerciseEntity)
         : "";
 
-    this.shadowRoot.innerHTML = `${this._styles()}<div class="stack">${calories}${macros}${smallNutrients}${nutritionDetails}${diary}${training}</div>`;
+    this._paint(`<div class="stack" data-key="stack">${calories}${macros}${smallNutrients}${nutritionDetails}${diary}${training}</div>`);
+  }
+
+  // Puts the markup into the live shadow DOM by patching it, so nodes that
+  // did not change stay (and keep focus, scroll and selection). The style
+  // element is made once. The markup is parsed in a detached template and
+  // never assigned to a live node.
+  _paint(markup) {
+    const root = this.shadowRoot;
+    if (!this._styleElement) {
+      this._styleElement = this.ownerDocument.createElement("style");
+      this._styleElement.textContent = this._styles();
+      root.appendChild(this._styleElement);
+    }
+
+    const template = this.ownerDocument.createElement("template");
+    template.innerHTML = markup;
+
+    const focused = root.activeElement;
+    this._morph(root, template.content, this._styleElement);
+    if (focused && focused.isConnected && root.activeElement !== focused) focused.focus();
+  }
+
+  // The key of a node, or null when it has none. Keyed nodes are matched by
+  // key, the others by position among the other unkeyed nodes.
+  _keyOf(node) {
+    if (node.nodeType !== 1) return null;
+    for (const [attribute, prefix] of [
+      ["data-key", "k:"],
+      ["data-meal-key", "m:"],
+      ["data-workout-key", "w:"],
+    ]) {
+      const value = node.getAttribute(attribute);
+      if (value !== null) return prefix + value;
+    }
+    return null;
+  }
+
+  _sameKind(a, b) {
+    return a.nodeType === b.nodeType && (a.nodeType !== 1 || a.localName === b.localName);
+  }
+
+  // Makes the children of `parent` match those of `source`, reusing nodes
+  // where it can. A node in `source` with a key takes the old child with the
+  // same key and tag; one without takes the next old child without a key, if
+  // it is the same kind of node. Anything else is created from `source` or,
+  // if left over, removed. `ignore` is a child of `parent` to leave alone,
+  // and to keep first.
+  _morph(parent, source, ignore = null) {
+    const olds = [...parent.childNodes].filter((node) => node !== ignore);
+    const keyed = new Map();
+    const loose = [];
+    for (const node of olds) {
+      const key = this._keyOf(node);
+      if (key === null) loose.push(node);
+      else if (!keyed.has(key)) keyed.set(key, node);
+    }
+
+    const used = new Set();
+    const result = [];
+    let next = 0;
+    for (const wanted of source.childNodes) {
+      const key = this._keyOf(wanted);
+      let match = null;
+      if (key !== null) {
+        const candidate = keyed.get(key);
+        if (candidate && this._sameKind(candidate, wanted)) {
+          match = candidate;
+          keyed.delete(key);
+        }
+      } else if (next < loose.length) {
+        const candidate = loose[next++];
+        if (this._sameKind(candidate, wanted)) match = candidate;
+      }
+
+      if (match) {
+        this._patch(match, wanted);
+        used.add(match);
+        result.push(match);
+      } else {
+        result.push(parent.ownerDocument.importNode(wanted, true));
+      }
+    }
+
+    for (const node of olds) {
+      if (!used.has(node)) parent.removeChild(node);
+    }
+
+    let reference = ignore ? ignore.nextSibling : parent.firstChild;
+    for (const node of result) {
+      if (node === reference) reference = reference.nextSibling;
+      else parent.insertBefore(node, reference);
+    }
+  }
+
+  // Makes `node` match `wanted`, which is the same kind of node.
+  _patch(node, wanted) {
+    if (node.nodeType !== 1) {
+      if (node.data !== wanted.data) node.data = wanted.data;
+      return;
+    }
+
+    for (const name of node.getAttributeNames()) {
+      if (!wanted.hasAttribute(name)) node.removeAttribute(name);
+    }
+    for (const name of wanted.getAttributeNames()) {
+      const value = wanted.getAttribute(name);
+      if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+    }
+    this._morph(node, wanted);
+  }
+
+  // An id for a body that a button controls. It comes from a counter, not
+  // from the key (which is text from MyFitnessPal), and is the same for the
+  // same key for as long as the card lives.
+  _bodyId(kind, key) {
+    if (!this._bodyIds) this._bodyIds = new Map();
+    const name = `${kind}:${key}`;
+    if (!this._bodyIds.has(name)) this._bodyIds.set(name, `mfp-${kind}-${this._bodyIds.size + 1}`);
+    return this._bodyIds.get(name);
   }
 
   _handleClick(event) {
