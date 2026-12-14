@@ -200,6 +200,7 @@ def day_message(coordinator: MyFitnessPalCoordinator) -> dict[str, Any]:
 
 
 @websocket_api.websocket_command({vol.Required("type"): "myfitnesspal/accounts"})
+@websocket_api.require_admin
 @callback
 def ws_accounts(
     hass: HomeAssistant,

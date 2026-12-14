@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url
@@ -21,6 +22,8 @@ from .websocket import (
 from .websocket import (
     async_register as async_register_websocket,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 
@@ -47,20 +50,36 @@ def _card_stamp() -> int:
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up integration-level frontend resources."""
-    await hass.http.async_register_static_paths(
-        [
-            StaticPathConfig(
-                _FRONTEND_URL,
-                str(_FRONTEND_PATH),
-                cache_headers=False,
-            )
-        ]
-    )
-    # The version is written in one place, the manifest.
-    integration = await async_get_integration(hass, DOMAIN)
-    stamp = await hass.async_add_executor_job(_card_stamp)
-    add_extra_js_url(hass, card_url(str(integration.version), stamp))
+    try:
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(
+                    _FRONTEND_URL,
+                    str(_FRONTEND_PATH),
+                    cache_headers=False,
+                )
+            ]
+        )
+        # The version is written in one place, the manifest.
+        integration = await async_get_integration(hass, DOMAIN)
+        stamp = await hass.async_add_executor_job(_card_stamp)
+        add_extra_js_url(hass, card_url(str(integration.version), stamp))
+    except (OSError, RuntimeError, ValueError) as err:
+        # The sensors do not depend on the card: carry on without it.
+        _LOGGER.error("Could not set up the MyFitnessPal card: %s", type(err).__name__)
     return True
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, entry: MyFitnessPalConfigEntry
+) -> None:
+    """Forget what was kept for an account that is removed."""
+    store = hass.data.get(DOMAIN, {})
+    store.get("memory", {}).pop(entry.entry_id, None)
+    store.get("feed_subscribers", {}).pop(entry.entry_id, None)
+    waits = store.get("paused_until", {})
+    for key in (entry.entry_id, f"{entry.entry_id}:water"):
+        waits.pop(key, None)
 
 
 async def async_setup_entry(

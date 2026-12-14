@@ -15,13 +15,16 @@ def device_name(coordinator: MyFitnessPalCoordinator) -> str:
     """Name the account's device.
 
     The first account set up is plain "MyFitnessPal", as it always was; any
-    further account carries its title, so the two can be told apart.
+    further account is numbered, so the two can be told apart. The number,
+    not the sign-in name, because the name ends up in entity IDs that every
+    user of this Home Assistant can see.
     """
     entry = coordinator.entry
     entries = coordinator.hass.config_entries.async_entries(DOMAIN)
-    if not entries or entries[0].entry_id == entry.entry_id:
-        return "MyFitnessPal"
-    return f"MyFitnessPal {entry.title}"
+    for position, other in enumerate(entries):
+        if other.entry_id == entry.entry_id and position > 0:
+            return f"MyFitnessPal {position + 1}"
+    return "MyFitnessPal"
 
 
 def device_info(coordinator: MyFitnessPalCoordinator) -> DeviceInfo:

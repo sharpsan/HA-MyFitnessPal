@@ -2,51 +2,67 @@
 
 ## Unreleased
 
-- Load the card directly, without the separate loader file, at an address that changes whenever the card does, so a browser never keeps an old card after an update. If you added `ha-myfitnesspal-loader.js` as a dashboard resource by hand, remove that resource: the integration adds the card itself.
-- Write the version in one place, the manifest.
-- More than one MyFitnessPal account can be added: add the integration again and sign in with the other account. Each account has its own device, sensors, options, Refresh button and diagnostics, and makes its own requests. The first account keeps the device name `MyFitnessPal` (so its entity IDs stay as they were); further accounts are named `MyFitnessPal` followed by the account's name. The "only one account" message is gone.
-- A "too many requests" answer now pauses every account, not only the one that got it (a water-only answer pauses only water, for all). A refused sign-in, a 14-minute wait when nothing answered and the hourly water retry stay with the account they happened to.
-- The card has a visual editor (account, language, and which sections to show in what order) and a new optional `sections` setting that picks and orders the card's sections: `calories`, `macros`, `nutrients`, `details`, `diary` and `training`. `show_training` and `show_nutrition_details` still work.
-- The card sizes itself for the sections view (full width, as tall as its content) and is listed in the card picker as "MyFitnessPal", with a link to its documentation.
-- The card shows one quiet line above the day when its data is old or missing: that the integration is not asking MyFitnessPal until a given time, that it is showing the diary, goals or water from an earlier time, or that there is nothing from MyFitnessPal for some of them. It shows nothing when all is well.
-- The card shows water in US fluid ounces when Home Assistant uses US units, and workout start times in Home Assistant's time zone instead of the browser's (a start time with no time zone is shown as written).
-- Card wording: "1 workout" and "1 value" in the singular, a remaining amount that rounds to 0 no longer reads "over", a meal whose foods have no calories shows a dash instead of "0 kcal", meals with no name are listed under "Other" (other meal names appear after the usual ones in the order MyFitnessPal gives them), and the Swedish card says "pass", "Kvällssnacks" and "Repetitioner/set" where English words had slipped in.
-- The card updates in place instead of redrawing itself on every click and update, so keyboard focus, scroll position and text selection stay where they were and the icon no longer reloads. The expand and collapse buttons say whether they are expanded, and the progress bars are described to screen readers with their name, value and goal.
-- The card's text sizes, text colors, dividers and error color follow the Home Assistant theme, and buttons show a focus outline in the theme's primary color. The bar colors can be changed with `--mfp-calories-color`, `--mfp-carbs-color`, `--mfp-fat-color` and `--mfp-protein-color`.
-- The card gets its data from the integration's data feed instead of sensor attributes. It needs no entity IDs (the minimal configuration is `type: custom:ha-myfitnesspal-card`) and follows your Home Assistant language unless `language` is set. `nutrition_entity` and `exercise_entity` are ignored, so existing configurations keep working. A new optional `entry_id` picks the account when several are set up. The card shows messages while loading, when the integration or an account is missing, and when there is no data, tries again every 30 seconds without asking MyFitnessPal for anything, and says so when the diary or exercise data is unknown instead of showing an empty list or zero workouts.
-- Add a data feed over Home Assistant's websocket API (`myfitnesspal/accounts` and `myfitnesspal/subscribe`) that sends the day's meals, totals, goals, water and exercise now and after every update. Subscribing makes no request to MyFitnessPal. Cards should use it instead of sensor attributes.
-- The `entries` attribute of the Nutrition diary sensor and the `entries` and `calorie_adjustments` attributes of the Exercise diary sensor are no longer stored in history. They are still available on the sensors for templates and automations.
-- Add a diagnostics download: versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, diary dates or values, so it is safe to attach to a bug report.
-- Add Calorie goal and Calories remaining sensors (the remaining amount is negative when over the goal), and disabled-by-default goal and remaining sensors for carbohydrates, protein and fat. They read data already fetched and add no requests. The existing sensors and attributes are unchanged.
-- The MyFitnessPal device is now shown as a service rather than a hardware device.
-- Add options: minutes between updates (15, 30 or 60; 15 is the default and the fastest) and, on by default, hourly updates from 00:00 to 06:00 in Home Assistant's time zone, with the first daytime update at 06:00 or within one interval after it. Changing them does not reload the integration or make a request; they apply from the next scheduled update.
-- Request one update at 00:00:30 local time each day, so yesterday's totals stop showing as today's. It follows the usual waits.
-- Add a Refresh button that reads the diary, the water and the goals at once. It works once a minute at most and makes no request during a wait; it stays available when the last update failed.
-- This project now continues separately from the original HA-MyFitnessPal, starting from its 0.4.0 release. Documentation and issue links point to `sharpsan/HA-MyFitnessPal`; HACS users add that URL as the custom repository.
-- Read the food and exercise diaries in one request, so a normal update makes three requests to MyFitnessPal where it made four (plus two to renew the sign-in about once an hour, as before).
-- Ask MyFitnessPal at most once a minute and run one update at a time, whatever asks for it (the schedule, the Refresh button, the midnight refresh or an `update_entity` service call). The first update of a new day is the one exception.
-- After MyFitnessPal refuses the sign-in, ask nothing more until you have signed in again.
-- A goals read that fails is tried again after an hour, not on every update; a water read that is refused or unusable likewise.
-- When nothing answers, or during a wait, sensors keep their last values from the same day for up to an hour before becoming unavailable.
-- Read the goals at start and then at most every six hours, not on every update. A normal update is now two requests (diary and water). A goal changed in MyFitnessPal can take up to six hours to appear; reloading the integration reads it at once.
-- When MyFitnessPal does not answer at all, wait 14 minutes before asking again, even while Home Assistant retries the setup every minute or so.
-- A "too many requests" or "forbidden" answer from the water host pauses only the water reading; a refusal from that host alone no longer asks for a new sign-in.
-- Declare the minimum Home Assistant version, 2025.3.0, so HACS refuses older installations instead of failing at start-up.
-- The water sensor is unavailable, not unknown, when its reading fails and no recent value is kept.
-- Stop asking for a new sign-in when MyFitnessPal is merely unreachable. Only a refused token or refused credentials start reauthentication; outages, timeouts and server errors are retried at the next update.
-- Wait at least an hour, and as long as MyFitnessPal asks for up to a day, after it answers "too many requests" or "forbidden". No request is made during the wait; the sensors keep their last values from the same day for up to an hour, then become unavailable until it ends.
-- Keep each kind of data independent: a failed diary, goals or water read no longer fails the others. A read that fails keeps its last value from the same day for up to an hour, then its sensors become unavailable or unknown.
-- Save a renewed sign-in token after every update, including failed ones.
-- Close the HTTP clients when setup fails.
-- The sign-in form no longer reports an outage as wrong credentials: it says it cannot connect, and has its own message when MyFitnessPal is limiting sign-ins. The "signed in again" and "already set up" dialogs now have text, in English and Swedish.
-- A day with nothing logged now reads as zero with the full goal remaining, where it used to read unknown.
-- Breaking: the `goals`, `base_goals` and `remaining` attributes now hold nutrient goals only. MyFitnessPal's goal settings (`assign_exercise_energy`, the `exercise_*_percentage` fields, `meal_goals`) used to leak into them as if they were nutrients, and no longer do. They still drive the exercise adjustment.
-- Add a `goal_adjustment` attribute to the nutrient sensors and the Nutrition diary sensor: `applied` when exercise energy is added to the goals, `off` when MyFitnessPal's setting is off, and `unknown` when the setting can't be read or the day's exercise energy is unknown (the goals are then the base goals). It is left out when there are no goals.
-- Read the exercise percentages as whole percents (1 means 1 %, not 100 %). A percentage that is missing, not a number, negative or above 100 leaves that macro's goal unadjusted. `assign_exercise_energy` of "off" means off, any other text means on, and anything else is unknown.
-- An exercise entry with no calories (other than strength entries, which MyFitnessPal sends without them) makes the day's exercise calories and the goal adjustment unknown, where it used to count as zero.
-- An adjusted goal no longer goes below zero.
-- Read energy in kilojoules (converted to calories). Any other energy unit is treated as unknown instead of being shown as calories.
-- On a day with nothing logged, every nutrient that has a goal reads zero with the whole goal remaining, not only the nutrients that have a sensor.
+This project now continues separately from the original HA-MyFitnessPal, starting from its 0.4.0 release. Documentation and issue links point to `sharpsan/HA-MyFitnessPal`; HACS users add that URL as the custom repository.
+
+### Breaking changes
+
+- **Home Assistant 2025.3.0 or newer is required.** HACS refuses older installations. Update Home Assistant first.
+- **The goal attributes hold nutrient goals only.** `goals`, `base_goals` and `remaining` (on the Nutrition diary sensor) no longer contain MyFitnessPal's goal settings (`assign_exercise_energy`, the `exercise_*_percentage` fields, `meal_goals`), which used to leak in as if they were nutrients. If a template or automation read those keys from these attributes, it will find nothing; they still drive the exercise adjustment.
+- **Exercise percentages are read as whole percents** (1 means 1 %, not 100 %). A percentage that is missing, not a number, negative or above 100 leaves that macro's goal unadjusted. Adjusted macro goals can differ from before if MyFitnessPal sends a small percentage. `assign_exercise_energy` of "off" means off, any other text means on, and anything else is unknown.
+- **A day with nothing logged reads zero, not unknown**, with the whole goal remaining, for every nutrient that has a goal. Automations that tested for `unknown` on an empty day need to test for zero (or for the Nutrition diary sensor being 0).
+- **An exercise entry with no calories** (other than a strength entry, which MyFitnessPal sends without them) makes the day's exercise calories and the goal adjustment unknown, where it counted as zero before.
+- **Energy is read in calories or kilojoules** (converted). Any other energy unit is treated as unknown instead of being shown as calories.
+- **The Water sensor is unavailable, not unknown,** when its reading fails and no recent value is kept. Change any automation that tests for `unknown` to also handle `unavailable`.
+- **Sensors keep their last value from the same day for up to an hour when a read fails, then become unavailable.** Before, a failed diary read made every sensor unavailable at once. Each kind of data is now independent: a failed goals or water read no longer fails the diary.
+- **The history no longer holds the `entries` attribute** of the Nutrition diary sensor or the `entries` and `calorie_adjustments` attributes of the Exercise diary sensor. They are still on the sensors for templates and automations. For a dashboard, use the data feed instead.
+- **The card needs no entity IDs and follows your Home Assistant language** (unless `language` is set). `nutrition_entity` and `exercise_entity` are ignored, so existing cards keep working; you can remove them. A custom card that reads the sensors' attributes can keep doing so, but should move to the data feed.
+- **The card's separate loader file is gone.** If you added `ha-myfitnesspal-loader.js` as a dashboard resource by hand, remove that resource: the integration loads the card itself, at an address that changes whenever the card does.
+- **The card is listed as "MyFitnessPal" in the card picker**, where it was "HA-MyFitnessPal Card".
+- **Sign-in dialog messages changed.** The "MyFitnessPal did not return a refresh token" error is gone (that case now reads as "cannot connect"), and a new message says MyFitnessPal is limiting sign-ins. Nothing to do unless you built on the message keys.
+
+### Added
+
+- **Several accounts.** Add the integration again and sign in with another MyFitnessPal account; the "only one account" limit is gone. Each account has its own device, sensors, options, Refresh button and diagnostics, and makes its own requests. The first account keeps the device name `MyFitnessPal` (so its entity IDs stay as they were); further accounts are `MyFitnessPal 2`, `MyFitnessPal 3` and so on, by their place among the accounts, never by the name they signed in with.
+- **Options.** Minutes between updates (15, 30 or 60; 15 is the default and the fastest) and, on by default, hourly updates from 00:00 to 06:00 in Home Assistant's time zone, with the first daytime update at 06:00 or within one interval after it. Changing them does not reload the integration or make a request; they apply from the next scheduled update.
+- **Midnight refresh.** One update is requested at 00:00:30 local time each day, so yesterday's totals stop showing as today's. It follows the usual waits.
+- **A Refresh button** that reads the diary, the water and the goals at once. It works once a minute at most and makes no request during a wait; it stays available when the last update failed.
+- **Calorie goal and Calories remaining sensors** (the remaining amount is negative when over the goal), and disabled-by-default goal and remaining sensors for carbohydrates, protein and fat. They read data already fetched and add no requests.
+- **A `goal_adjustment` attribute** on the nutrient sensors and the Nutrition diary sensor: `applied` when exercise energy is added to the goals, `off` when MyFitnessPal's setting is off, and `unknown` when the setting can't be read or the day's exercise energy is unknown (the goals are then the base goals). It is left out when there are no goals.
+- **A diagnostics download** with versions, options, how each read went and the shape of the data (counts and key names), and no tokens, names, diary dates or values, so it is safe to attach to a bug report.
+- **A data feed** over Home Assistant's websocket API (`myfitnesspal/accounts` and `myfitnesspal/subscribe`) that sends the day's meals, totals, goals, water and exercise now and after every update. Subscribing makes no request to MyFitnessPal. Listing the accounts needs an administrator; subscribing is open to any signed-in user, who then sees the day's diary. Card authors should check the feed's `version` and `ok`.
+- **Card: a visual editor** (account, language, and which sections to show in what order) and a `sections` setting that picks and orders the card's sections: `calories`, `macros`, `nutrients`, `details`, `diary` and `training`. `show_training` and `show_nutrition_details` still work.
+- **Card: an `entry_id` setting** that picks the account when several are set up.
+- **Card: a line above the day when its data is old or missing:** that the integration is not asking MyFitnessPal until a given time, that it is showing the diary, goals or water from an earlier time, or that there is nothing from MyFitnessPal for some of them. It shows nothing when all is well.
+- **Card: messages** while loading, when the integration or an account is missing, when several accounts are set up and none is chosen, and when there is no data. It says so when the diary or exercise data is unknown instead of showing an empty list or zero workouts, says "No data from MyFitnessPal right now." when the integration's latest update failed entirely, and says "This card is older than the integration. Reload the page." when the feed is of a version it does not know. When the feed can't be reached it tries again every 30 seconds without asking MyFitnessPal for anything.
+- **Card: theme colors.** Bar colors can be changed with `--mfp-calories-color`, `--mfp-carbs-color`, `--mfp-fat-color` and `--mfp-protein-color`.
+- **Card: sections-view sizing.** The card uses the full width and is as tall as its content, and links to its documentation from the card picker.
+
+### Changed
+
+- **Fewer requests.** The food and exercise diaries are read in one request. The goals are read at start and then at most every six hours, so a normal update is two requests (diary and water). A goal changed in MyFitnessPal can take up to six hours to appear; the Refresh button reads it at once.
+- **MyFitnessPal is asked at most once a minute** and one update runs at a time, whatever asks for it (the schedule, the Refresh button, the midnight refresh or an `update_entity` service call). The first update of a new day is the one exception.
+- **After a "too many requests" or "forbidden" answer** nothing is asked for at least an hour, and as long as MyFitnessPal asks, up to a day. It pauses every account, not only the one that got it. From the water host it pauses only the water reading, for every account, and a refusal from that host alone no longer asks for a new sign-in.
+- **When nothing answers,** wait 14 minutes before asking again, even while Home Assistant retries the setup every minute or so. This stays with the account.
+- **A reload no longer asks again.** Reloading the integration, or enabling a disabled sensor (which makes Home Assistant reload it), makes no request within a minute of the last one and shows what was read before; later it reads the diary and water but not the goals while they are less than six hours old. A failed goals read, a wait after "too many requests" or an outage, and a refused sign-in carry over a reload too. Restarting Home Assistant starts fresh: everything is read once and a wait that was in force is forgotten.
+- **A refused sign-in** stops all requests for that account until you have signed in again; other accounts carry on.
+- **A goals read that fails, or a water read that is refused or unusable,** is tried again after an hour, not on every update.
+- **An outage no longer asks you to sign in again.** Only a refused token or refused credentials start reauthentication; outages, timeouts and server errors are retried at the next update.
+- **The sign-in form** says it cannot connect for an outage instead of reporting wrong credentials, and has its own message when MyFitnessPal is limiting sign-ins. The "signed in again" and "already set up" dialogs now have text, in English and Swedish.
+- **The MyFitnessPal device is shown as a service** rather than a hardware device. Its identity is unchanged, so entities and automations keep working.
+- **An adjusted goal no longer goes below zero.**
+- **Card: it updates in place** instead of redrawing on every click and update, so keyboard focus, scroll position and text selection stay where they were and the icon no longer reloads. The expand and collapse buttons say whether they are expanded, and the progress bars are described to screen readers with their name, value and goal.
+- **Card: text sizes, text colors, dividers and the error color follow the Home Assistant theme,** and buttons show a focus outline in the theme's primary color.
+- **Card: units and time.** Water is shown in US fluid ounces when Home Assistant uses US units, and workout start times in Home Assistant's time zone instead of the browser's (a start time with no time zone is shown as written).
+- **Card: wording.** "1 workout" and "1 value" in the singular, a remaining amount that rounds to 0 no longer reads "over", a meal whose foods have no calories shows a dash instead of "0 kcal", meals with no name are listed under "Other" (other meal names appear after the usual ones in the order MyFitnessPal gives them), and the Swedish card says "pass", "Kvällssnacks" and "Repetitioner/set" where English words had slipped in.
+- **Internal:** the version is written in one place, the manifest, and a renewed sign-in token is saved after every update, including failed ones. The HTTP clients are closed when setup fails.
+
+### Fixed
+
+- A very large `Retry-After` from MyFitnessPal no longer causes an error: the wait is a day at most (and an hour at least, as before).
+- An exercise duration that is not a real length of time (not a number, infinite, negative, true or false) is now unknown, adds nothing to the exercise minutes and can no longer make the Exercise duration sensor or the data feed unusable.
+- A card that cannot be set up (for example its file can't be served) no longer stops the integration from loading; one error is logged and the sensors work as usual.
+- A day with nothing logged no longer reads unknown for nutrients that have a goal but no sensor of their own: they read zero with the whole goal remaining.
+- An old card is no longer kept by the browser after an update: the card's address changes with it.
 
 ## 0.4.0
 

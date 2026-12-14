@@ -1,5 +1,6 @@
 """The websocket data feed. Invented data only; nothing touches the network."""
 
+from datetime import timedelta
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -9,6 +10,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from custom_components.myfitnesspal import websocket as feed
@@ -190,6 +192,36 @@ async def test_accounts_lists_loaded_entries_sorted_by_title(
             {"entry_id": entry.entry_id, "title": "Example account"},
         ]
     }
+
+
+async def test_accounts_is_for_an_admin_only(
+    hass, setup, hass_ws_client, hass_read_only_access_token
+):
+    await setup()
+    ws = await hass_ws_client(hass, hass_read_only_access_token)
+    await ws.send_json_auto_id({"type": "myfitnesspal/accounts"})
+    reply = await ws.receive_json()
+    assert reply["success"] is False
+    assert reply["error"]["code"] == "unauthorized"
+    assert "result" not in reply
+    # Nothing about the accounts came back.
+    assert "Example account" not in json.dumps(reply)
+
+
+async def test_subscribing_is_open_to_a_user_who_is_not_an_admin(
+    hass, setup, hass_ws_client, hass_read_only_access_token
+):
+    entry = await setup()
+    ws = await hass_ws_client(hass, hass_read_only_access_token)
+    sub_id, event = await _subscribe(ws, entry_id=entry.entry_id)
+    assert event["ok"] is True
+    assert event["entry_id"] == entry.entry_id
+    # It carries the diary, so what it shows is meant for the people of the house.
+    assert event["totals"]["energy"] == 475.0
+    assert [meal["entries"] for meal in event["meals"]]
+    assert event["exercise"]["calories"] == 200.0
+    await _update(hass, entry)
+    assert (await _next_event(ws, sub_id))["ok"] is True
 
 
 # Subscribing ------------------------------------------------------------------
@@ -436,7 +468,7 @@ async def test_without_a_diary_value_there_are_no_meals(hass, setup, hass_ws_cli
 
 
 async def test_unloading_sends_an_empty_day_and_loading_again_carries_on(
-    hass, setup, hass_ws_client
+    hass, setup, hass_ws_client, freezer
 ):
     client = _client()
     entry = await setup(client)
@@ -457,11 +489,55 @@ async def test_unloading_sends_an_empty_day_and_loading_again_carries_on(
     coordinator.async_update_listeners()
     await _nothing_pending(ws)
 
+    # More than a minute later, loading it again reads the day anew.
+    freezer.tick(timedelta(minutes=2))
     client.water_ml.return_value = 750.0
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     back = await _next_event(ws, sub_id)
     assert back["ok"] is True and back["water_ml"] == 750.0
+    await _nothing_pending(ws)
+
+    # And the feed carries on with the updates after it.
+    client.water_ml.return_value = 800.0
+    freezer.tick(timedelta(minutes=2))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert (await _next_event(ws, sub_id))["water_ml"] == 800.0
+    await _nothing_pending(ws)
+
+
+async def test_loading_again_within_a_minute_sends_the_held_day_and_carries_on(
+    hass, setup, hass_ws_client, freezer
+):
+    client = _client()
+    entry = await setup(client)
+    ws = await hass_ws_client(hass)
+    sub_id, first = await _subscribe(ws)
+    assert first["water_ml"] == 500.0
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (await _next_event(ws, sub_id))["ok"] is False
+
+    # Within the minute nothing is asked: the day read before is what is sent.
+    client.reset_mock()
+    client.water_ml.return_value = 750.0
+    freezer.tick(timedelta(seconds=20))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    back = await _next_event(ws, sub_id)
+    assert back["ok"] is True and back["water_ml"] == 500.0
+    assert [
+        c[0] for c in client.method_calls if c[0] in ("diary", "goals", "water_ml")
+    ] == []
+    await _nothing_pending(ws)
+
+    # The feed still carries on once MyFitnessPal is asked again.
+    freezer.tick(timedelta(minutes=2))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert (await _next_event(ws, sub_id))["water_ml"] == 750.0
     await _nothing_pending(ws)
 
 
@@ -529,3 +605,72 @@ async def test_ok_is_false_when_the_last_update_failed(hass, setup):
     assert feed.day_message(coordinator)["ok"] is True
     coordinator.last_update_success = False
     assert feed.day_message(coordinator)["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        -60,
+        -0.5,
+        True,
+        False,
+        "1800",
+        None,
+        [1800],
+        {"value": 1800},
+        10**400,
+    ],
+)
+async def test_an_unusable_exercise_duration_is_unknown_and_nothing_else_changes(
+    hass, setup, hass_ws_client, bad
+):
+    client = _client()
+    jog = _run(200)
+    jog["duration"] = bad
+    steady = {**_run(100), "id": "e2", "duration": 600}
+    client.diary.return_value = (client.diary.return_value[0], [jog, steady])
+    entry = await setup(client)
+    ws = await hass_ws_client(hass)
+    _sub, event = await _subscribe(ws)
+
+    data = entry.runtime_data.data
+    first, second = data.exercise_entries
+    assert first["duration_seconds"] is None
+    assert first["duration_minutes"] is None
+    assert second["duration_minutes"] == 10.0
+    # Only the usable entry adds to the total.
+    assert data.exercise_duration_minutes == 10.0
+    assert event["exercise"]["duration_minutes"] == 10.0
+    assert event["exercise"]["calories"] == 300.0
+    assert event["totals"]["energy"] == 475.0
+    # Still plain JSON, the way the websocket sends it.
+    json.dumps(event, allow_nan=False)
+
+    registry = er.async_get(hass)
+    duration = hass.states.get(
+        registry.async_get_entity_id("sensor", DOMAIN, "example-user-id_exercise_duration")
+    )
+    assert float(duration.state) == 10.0
+    calories = hass.states.get(
+        registry.async_get_entity_id("sensor", DOMAIN, "example-user-id_calories")
+    )
+    assert float(calories.state) == 475.0
+
+
+async def test_when_no_duration_is_usable_the_total_is_zero_not_a_bad_number(
+    hass, setup
+):
+    client = _client()
+    jog = {**_run(200), "duration": float("nan")}
+    client.diary.return_value = (client.diary.return_value[0], [jog])
+    entry = await setup(client)
+    assert entry.runtime_data.data.exercise_duration_minutes == 0.0
+    state = hass.states.get(
+        er.async_get(hass).async_get_entity_id(
+            "sensor", DOMAIN, "example-user-id_exercise_duration"
+        )
+    )
+    assert float(state.state) == 0.0

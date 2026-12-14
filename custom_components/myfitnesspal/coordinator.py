@@ -79,6 +79,17 @@ MIN_REQUEST_GAP = MANUAL_REFRESH_MIN_GAP
 SHARED_WAIT = "*"
 SHARED_WATER_WAIT = "*:water"
 
+# The coordinator's fields that outlive a reload of the entry.
+_REMEMBERED = (
+    "_good",
+    "_goals_record",
+    "_last_asked",
+    "_goals_failed_at",
+    "_goals_fail_kind",
+    "_rejected_token",
+    "_water_wait_kind",
+)
+
 _PARSE_ERRORS = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 # After an update in which nothing answered, wait this long before asking
@@ -173,6 +184,18 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         self._rejected_token: str | None = None
         self._water_wait_kind = "throttled"
         self._update_lock = asyncio.Lock()
+        # What a reload must not forget: when MyFitnessPal was last asked,
+        # the goals on hand, a refused token and the last day read. Without
+        # it every reload (enabling a sensor causes one) would ask again at
+        # once.
+        self._memory: dict[str, Any] = (
+            hass.data.setdefault(DOMAIN, {})
+            .setdefault("memory", {})
+            .setdefault(entry.entry_id, {})
+        )
+        for name in _REMEMBERED:
+            if name in self._memory:
+                setattr(self, name, self._memory[name])
 
         super().__init__(
             hass,
@@ -350,7 +373,13 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
     async def _async_update_data(self) -> MyFitnessPalData:
         # One update at a time, whatever asked for it.
         async with self._update_lock:
-            return await self._update()
+            try:
+                data = await self._update()
+                self._memory["data"] = data
+                return data
+            finally:
+                for name in _REMEMBERED:
+                    self._memory[name] = getattr(self, name)
 
     def _parse_goals(self, raw: dict[str, Any], target_date: date) -> Any | None:
         try:
@@ -377,10 +406,12 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         # call), MyFitnessPal is asked at most once a minute.
         # The one exception is a new day: what is held is yesterday's.
         if self._last_asked is not None and now - self._last_asked < MIN_REQUEST_GAP:
-            if self.data is None:
+            # After a reload the day read before it is still good.
+            held = self.data if self.data is not None else self._memory.get("data")
+            if held is None:
                 raise UpdateFailed("MyFitnessPal was asked a moment ago")
-            if self.data.date == target_date.isoformat():
-                return self.data
+            if held.date == target_date.isoformat():
+                return held
 
         paused = self._is_paused(all_key, SHARED_WAIT, now)
         # Water comes from a different host with its own limits: when only
@@ -426,8 +457,12 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                 raise ConfigEntryAuthFailed("MyFitnessPal refused the sign-in") from err
         for name, err in errors.items():
             if isinstance(err, MfpThrottled):
-                pause = timedelta(seconds=err.retry_after or 0)
-                pause = min(max(pause, THROTTLE_MIN_PAUSE), THROTTLE_MAX_PAUSE)
+                # Bounded as a number first: a huge value has no timedelta.
+                seconds = min(
+                    max(float(err.retry_after or 0), 0.0),
+                    THROTTLE_MAX_PAUSE.total_seconds(),
+                )
+                pause = max(timedelta(seconds=seconds), THROTTLE_MIN_PAUSE)
                 # Being told to slow down is about this Home Assistant, not
                 # one account: every account waits.
                 self._pauses[

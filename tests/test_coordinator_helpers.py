@@ -505,3 +505,32 @@ def test_a_strength_entry_with_a_null_energy_value_counts_as_zero():
     _, _, calories, _, adjustment = c._normalize_exercise_diary(entries)
     assert calories == 0
     assert adjustment == 0
+
+
+@pytest.mark.parametrize(
+    ("duration", "seconds", "minutes"),
+    [
+        (1800, 1800.0, 30.0),
+        (90.5, 90.5, 1.51),
+        (0, 0.0, 0.0),
+        (float("nan"), None, None),
+        (float("inf"), None, None),
+        (float("-inf"), None, None),
+        (-1, None, None),
+        (-0.001, None, None),
+        (True, None, None),
+        (False, None, None),
+        ("1800", None, None),
+        (None, None, None),
+        (10**400, None, None),
+        ([5], None, None),
+    ],
+)
+def test_exercise_duration_is_known_only_when_it_is_a_real_length_of_time(
+    duration, seconds, minutes
+):
+    entry = c._normalize_exercise_entry(
+        {"id": "ex1", "exercise": {"description": "Example Run"}, "duration": duration}
+    )
+    assert entry["duration_seconds"] == seconds
+    assert entry["duration_minutes"] == minutes

@@ -307,15 +307,11 @@ async def test_the_first_account_keeps_the_plain_name_and_ids(hass, accounts):
 
     # Adding the second account changes nothing about the first.
     assert _entity_ids(hass, first) == alone
-    assert (
-        _device(hass, first).name == "MyFitnessPal"
-    )
-    assert (
-        _device(hass, second).name
-        == f"MyFitnessPal {B.name}"
-    )
+    assert _device(hass, first).name == "MyFitnessPal"
+    assert _device(hass, second).name == "MyFitnessPal 2"
     ids_b = _entity_ids(hass, second)
-    assert all("second_example_invalid" in e for e in ids_b.values())
+    # Numbered, never named after the sign-in.
+    assert all(e.split(".")[1].startswith("myfitnesspal_2") for e in ids_b.values())
     assert not set(ids_b.values()) & set(alone.values())
     assert hass.states.get(alone[f"{A.user}_calories"]).state == "300.0"
     assert hass.states.get(ids_b[f"{B.user}_calories"]).state == "700.0"
@@ -331,12 +327,37 @@ async def test_the_first_entry_of_the_domain_is_the_plain_one(hass, accounts):
     assert first.state is ConfigEntryState.LOADED
     assert second.state is ConfigEntryState.LOADED
 
-    assert (
-        _device(hass, first).name == "MyFitnessPal"
+    assert _device(hass, first).name == "MyFitnessPal"
+    assert _device(hass, second).name == "MyFitnessPal 2"
+
+
+async def test_a_third_account_is_numbered_by_its_position(hass, accounts):
+    first, second = await accounts.both()
+    third_account = SimpleNamespace(
+        user="third-user-id",
+        token="third-token",
+        name="third@example.invalid",
+        energy=900,
+        goal=1800,
+        water=100.0,
     )
-    assert (
-        _device(hass, second).name
-        == f"MyFitnessPal {B.name}"
+    accounts.clients[third_account.user] = _fake(third_account)
+    third = await accounts.add(third_account)
+
+    assert _device(hass, third).name == "MyFitnessPal 3"
+    names = [
+        _device(hass, entry).name for entry in (first, second, third)
+    ]
+    assert names == ["MyFitnessPal", "MyFitnessPal 2", "MyFitnessPal 3"]
+    # Nothing a person can see carries the sign-in name.
+    for entry in (first, second, third):
+        for entity_id in _entity_ids(hass, entry).values():
+            assert "example" not in entity_id
+            state = hass.states.get(entity_id)
+            if state is not None:
+                assert "example" not in state.attributes.get("friendly_name", "")
+    assert "example" not in "".join(
+        d.name or "" for d in dr.async_get(hass).devices
     )
 
 
@@ -826,3 +847,34 @@ async def test_unloading_or_removing_one_account_leaves_the_other_working(
     assert [a["entry_id"] for a in reply["result"]["accounts"]] == [second.entry_id]
     _, sole = await _subscribe(ws)
     assert sole["entry_id"] == second.entry_id
+
+
+async def test_removing_one_account_forgets_only_its_own_memory(
+    hass, accounts, freezer
+):
+    first, second = await accounts.both()
+    memory = hass.data[DOMAIN]["memory"]
+    assert set(memory) == {first.entry_id, second.entry_id}
+    ids = {first.entry_id: A, second.entry_id: B}
+    hass.data[DOMAIN].setdefault("paused_until", {}).update(
+        {
+            first.entry_id: dt_util.utcnow() + timedelta(hours=1),
+            f"{first.entry_id}:water": dt_util.utcnow() + timedelta(hours=1),
+            SHARED_WAIT: dt_util.utcnow() + timedelta(hours=1),
+            SHARED_WATER_WAIT: dt_util.utcnow() + timedelta(hours=1),
+        }
+    )
+    assert ids
+
+    await hass.config_entries.async_remove(first.entry_id)
+    await hass.async_block_till_done()
+
+    assert set(memory) == {second.entry_id}
+    assert set(_record(hass)) == {SHARED_WAIT, SHARED_WATER_WAIT}
+    # The account that stays still has what it kept.
+    accounts.b.reset_mock()
+    freezer.tick(timedelta(seconds=10))
+    await hass.config_entries.async_reload(second.entry_id)
+    await hass.async_block_till_done()
+    assert _asked(accounts.b) == []
+    assert _state(hass, B, "calories").state == "700.0"

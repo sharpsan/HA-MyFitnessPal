@@ -1,6 +1,12 @@
 """Config-entry setup with the client fully mocked."""
 
-from unittest.mock import MagicMock, patch
+import logging
+from pathlib import Path
+import re
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -8,6 +14,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
+import custom_components.myfitnesspal as integration
 from custom_components.myfitnesspal.const import (
     CONF_DOMAIN_USER_ID,
     CONF_REFRESH_TOKEN,
@@ -96,3 +103,77 @@ async def test_setup_creates_sensors(hass: HomeAssistant):
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+# The card's setup ------------------------------------------------------------
+
+
+def _manifest_version():
+    manifest = Path(integration.__file__).parent / "manifest.json"
+    return re.search(r'"version":\s*"([^"]+)"', manifest.read_text("utf-8")).group(1)
+
+
+async def test_async_setup_registers_the_card_and_adds_its_address(hass):
+    register = AsyncMock()
+    hass.http = SimpleNamespace(async_register_static_paths=register)
+
+    with patch("custom_components.myfitnesspal.add_extra_js_url") as add:
+        assert await integration.async_setup(hass, {}) is True
+
+    register.assert_awaited_once()
+    (configs,) = register.await_args.args
+    assert [(c.url_path, Path(c.path).name) for c in configs] == [
+        ("/myfitnesspal_static", "frontend")
+    ]
+    add.assert_called_once()
+    assert add.call_args.args[0] is hass
+    assert re.fullmatch(
+        r"/myfitnesspal_static/ha-myfitnesspal-card\.js\?v="
+        + re.escape(_manifest_version())
+        + r"-[0-9a-f]+",
+        add.call_args.args[1],
+    )
+
+
+@pytest.mark.parametrize("error", [ValueError, OSError, RuntimeError])
+async def test_async_setup_survives_a_card_that_cannot_be_registered(
+    hass, caplog, error
+):
+    register = AsyncMock(side_effect=error("/some/private/path secret detail"))
+    hass.http = SimpleNamespace(async_register_static_paths=register)
+
+    with (
+        patch("custom_components.myfitnesspal.add_extra_js_url") as add,
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert await integration.async_setup(hass, {}) is True
+
+    add.assert_not_called()
+    errors = [
+        r
+        for r in caplog.records
+        if r.name == "custom_components.myfitnesspal" and r.levelno >= logging.ERROR
+    ]
+    assert len(errors) == 1
+    message = errors[0].getMessage()
+    assert error.__name__ in message
+    assert "secret detail" not in message and "/some/private/path" not in message
+    assert errors[0].exc_info is None
+
+
+async def test_async_setup_survives_a_failure_after_the_path_is_registered(
+    hass, caplog
+):
+    hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
+
+    with (
+        patch(
+            "custom_components.myfitnesspal.add_extra_js_url",
+            side_effect=RuntimeError("secret detail"),
+        ),
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert await integration.async_setup(hass, {}) is True
+
+    assert "RuntimeError" in caplog.text
+    assert "secret detail" not in caplog.text

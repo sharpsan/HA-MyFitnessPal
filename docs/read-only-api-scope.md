@@ -21,6 +21,7 @@ When things go wrong the integration asks less, not more:
 - After "too many requests" or "forbidden" from the diary or goals, nothing is asked for at least an hour, and as long as MyFitnessPal says, up to a day. This wait is shared: when any account is told to slow down, no account asks until it is over (it is kept in `hass.data` under the shared keys `coordinator.SHARED_WAIT` and `coordinator.SHARED_WATER_WAIT`). From the water host, only water waits, again for every account.
 - When nothing answers at all for an account, nothing is asked for that account for the next 14 minutes, however often Home Assistant retries the setup. This wait is not shared.
 - Nothing asks more than once a minute per account, and only one update runs at a time per account. The first update of a new day is the one exception.
+- Reloading the integration (which Home Assistant also does when a disabled sensor is enabled) adds no request. Per account, the integration keeps in memory when MyFitnessPal was last asked, the goals on hand, when and how the goals read last failed, a refused token, the values it holds and the last day read. A new coordinator picks them up, so within a minute of the last request a reload asks nothing, later it leaves out the goals while they are less than six hours old, and a reload after a refused sign-in with the same token asks nothing. Removing an account deletes what was kept for it. This is in memory only: after a restart of Home Assistant everything is read once and a wait that was in force is forgotten.
 - After a refused sign-in nothing is asked for that account until the user has signed in again; other accounts are not affected.
 - A failed goals read, or a refused or unusable water read, is tried again after an hour (per account).
 - When renewing the sign-in fails, the rest of that update's reads are skipped, because each would only repeat the failed renewal.
@@ -90,7 +91,7 @@ The nested `exercise.deleted` field is not used as a diary-entry filter. Tested 
 Home Assistant representation:
 
 - Exercise calories sensor, excluding partner calorie adjustments
-- Exercise duration sensor, summing only real entries that provide duration
+- Exercise duration sensor, summing only real entries that provide a usable duration (a finite number that is not negative; anything else is unknown)
 - Exercise diary sensor whose state is the number of real exercise entries and whose attributes contain normalized exercise entries plus separate calorie-adjustment metadata
 - `goal_adjustment_calories` metadata exposing the combined real-exercise/partner value used for effective-goal calculation; it, and the exercise calories total, are unknown when a cardio entry or calorie adjustment has no usable energy (a strength entry with no energy counts as zero)
 

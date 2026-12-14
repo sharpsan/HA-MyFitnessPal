@@ -335,8 +335,9 @@ def _is_calorie_adjustment(entry: dict[str, Any]) -> bool:
 def _normalize_exercise_entry(entry: dict[str, Any]) -> dict[str, Any]:
     """Normalize a real cardio or strength exercise diary entry."""
     exercise = entry.get("exercise") or {}
-    duration_seconds = entry.get("duration")
-    if not isinstance(duration_seconds, Number):
+    # A real length of time: finite and not negative. Anything else is unknown.
+    duration_seconds = _finite(entry.get("duration"))
+    if duration_seconds is not None and duration_seconds < 0:
         duration_seconds = None
 
     raw_weight = entry.get("weight_per_set")
