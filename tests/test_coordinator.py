@@ -98,6 +98,11 @@ async def _refresh(hass, entry):
     await hass.async_block_till_done()
 
 
+def _want_goals(entry):
+    """Make the next update read the goals, as a goals update would."""
+    entry.runtime_data.request_goals()
+
+
 def _state(hass, suffix):
     registry = er.async_get(hass)
     entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{USER}_{suffix}")
@@ -128,10 +133,16 @@ async def test_each_update_asks_diary_then_goals_then_water(hass, setup):
 
     client.reset_mock()
     await _refresh(hass, entry)
-    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert _asked(client) == ["diary", "water_ml"]
     assert client.diary.call_count == 1
     assert client.diary.call_args.args[0].isoformat() == "2026-03-10"
     assert client.water_ml.call_args.args[0].isoformat() == "2026-03-10"
+
+    client.reset_mock()
+    _want_goals(entry)
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert client.goals.call_count == 1
 
 
 @pytest.mark.parametrize(
@@ -143,6 +154,7 @@ async def test_nothing_more_is_asked_after_a_rejection(hass, setup, failing, lat
     entry = await setup(client)
     client.reset_mock()
     getattr(client, failing).side_effect = MfpRejected("refused")
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     asked = _asked(client)
@@ -159,7 +171,7 @@ async def test_a_rejection_from_water_alone_does_not_start_reauth(hass, setup):
     await _refresh(hass, entry)
 
     coordinator = entry.runtime_data
-    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert _asked(client) == ["diary", "water_ml"]
     assert _reauth_sources(hass) == []
     assert coordinator.last_update_success is True
     assert coordinator.data.sources["water"].error == "rejected"
@@ -175,6 +187,7 @@ async def test_nothing_more_is_asked_after_a_throttle(hass, setup, failing, late
     entry = await setup(client)
     client.reset_mock()
     getattr(client, failing).side_effect = MfpThrottled("slow down", 120)
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     asked = _asked(client)
@@ -198,6 +211,7 @@ async def test_a_throttle_on_a_later_read_still_pauses(hass, setup, freezer):
     client = _client()
     entry = await setup(client)
     client.goals.side_effect = MfpThrottled("slow down", None)
+    _want_goals(entry)
     await _refresh(hass, entry)
     client.goals.side_effect = None
     client.reset_mock()
@@ -238,10 +252,11 @@ async def test_a_failed_sign_in_stops_later_reads(hass, setup, failing):
     err = MfpUnavailable("down")
     err.sign_in = True
     getattr(client, failing).side_effect = err
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     asked = _asked(client)
-    assert asked == ["diary"] if failing == "diary" else ["diary", "goals"]
+    assert asked == (["diary"] if failing == "diary" else ["diary", "goals"])
     assert _reauth_sources(hass) == []
 
 
@@ -251,6 +266,7 @@ async def test_other_failures_do_not_stop_later_reads(hass, setup, error):
     entry = await setup(client)
     client.reset_mock()
     client.diary.side_effect = error
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     assert _asked(client) == ["diary", "goals", "water_ml"]
@@ -289,7 +305,11 @@ async def test_throttle_pauses_all_requests(
 
     freezer.tick(timedelta(seconds=1))
     await _refresh(hass, entry)
-    assert _asked(client) == ["diary", "goals", "water_ml"]
+    # A pause longer than six hours also makes the goals due.
+    if pause > 6 * 3600:
+        assert _asked(client) == ["diary", "goals", "water_ml"]
+    else:
+        assert _asked(client) == ["diary", "water_ml"]
     assert entry.runtime_data.last_update_success is True
 
 
@@ -305,7 +325,7 @@ async def test_updates_during_a_pause_do_not_extend_it(hass, setup, freezer):
     await _refresh(hass, entry)
     freezer.tick(timedelta(minutes=30))
     await _refresh(hass, entry)
-    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert _asked(client) == ["diary", "water_ml"]
 
 
 async def test_a_throttle_after_the_pause_pauses_again(hass, setup, freezer):
@@ -336,6 +356,7 @@ async def test_a_water_throttle_pauses_only_water(
     coordinator = entry.runtime_data
     client.water_ml.side_effect = MfpThrottled("slow down", retry_after)
     client.reset_mock()
+    _want_goals(entry)
     await _refresh(hass, entry)
     assert _asked(client) == ["diary", "goals", "water_ml"]
     assert coordinator.last_update_success is True
@@ -346,6 +367,7 @@ async def test_a_water_throttle_pauses_only_water(
     client.water_ml.side_effect = None
     client.reset_mock()
     freezer.tick(timedelta(seconds=pause - 1))
+    _want_goals(entry)
     await _refresh(hass, entry)
     assert _asked(client) == ["diary", "goals"]
     assert coordinator.last_update_success is True
@@ -354,6 +376,7 @@ async def test_a_water_throttle_pauses_only_water(
 
     client.reset_mock()
     freezer.tick(timedelta(seconds=1))
+    _want_goals(entry)
     await _refresh(hass, entry)
     assert _asked(client) == ["diary", "goals", "water_ml"]
     assert coordinator.data.sources["water"].error is None
@@ -371,7 +394,7 @@ async def test_a_paused_water_is_unavailable_once_the_kept_hour_is_over(
 
     freezer.tick(timedelta(minutes=61))
     await _refresh(hass, entry)
-    assert _asked(client) == ["diary", "goals"]
+    assert _asked(client) == ["diary"]
     assert entry.runtime_data.data.sources["water"].error == "throttled"
     assert _state(hass, "water").state == "unavailable"
     assert _state(hass, "calories").state == "300.0"
@@ -386,6 +409,7 @@ async def test_rejection_starts_reauth(hass, setup):
     assert _reauth_sources(hass) == []
 
     client.goals.side_effect = MfpRejected("refused")
+    _want_goals(entry)
     await _refresh(hass, entry)
     assert _reauth_sources(hass) == [SOURCE_REAUTH]
 
@@ -432,7 +456,7 @@ async def test_an_outage_waits_before_asking_again(hass, setup, freezer):
 
     freezer.tick(timedelta(seconds=1))
     await _refresh(hass, entry)
-    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert _asked(client) == ["diary", "water_ml"]
     assert entry.runtime_data.last_update_success is True
 
 
@@ -480,7 +504,7 @@ async def test_an_outage_does_not_shorten_a_throttle_pause(hass, setup, freezer)
     assert _asked(client) == []
     freezer.tick(timedelta(minutes=1))
     await _refresh(hass, entry)
-    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert _asked(client) == ["diary", "water_ml"]
 
 
 async def test_a_partial_failure_sets_no_outage_wait(hass, setup, freezer):
@@ -488,6 +512,7 @@ async def test_a_partial_failure_sets_no_outage_wait(hass, setup, freezer):
     entry = await setup(client)
     client.diary.side_effect = MfpUnavailable("down")
     client.goals.side_effect = MfpUnavailable("down")
+    _want_goals(entry)
     await _refresh(hass, entry)
     assert entry.runtime_data.last_update_success is True
     client.reset_mock()
@@ -506,6 +531,7 @@ async def test_update_fails_only_when_no_source_succeeded(hass, setup):
 
     client.diary.side_effect = MfpUnavailable("down")
     client.goals.side_effect = MfpBadReply("odd")
+    _want_goals(entry)
     await _refresh(hass, entry)
     assert coordinator.last_update_success is True
 
@@ -521,6 +547,7 @@ async def test_all_sources_failing_makes_sensors_unavailable(hass, setup):
 
     for name in ("diary", "goals", "water_ml"):
         getattr(client, name).side_effect = MfpUnavailable("down")
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     assert _state(hass, "calories").state == "unavailable"
@@ -532,6 +559,7 @@ async def test_source_statuses_after_a_partial_failure(hass, setup):
     entry = await setup(client)
     client.goals.side_effect = MfpUnavailable("down")
     client.water_ml.side_effect = MfpBadReply("odd")
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     sources = entry.runtime_data.data.sources
@@ -655,31 +683,84 @@ async def test_diary_is_not_kept_across_midnight(hass, setup, freezer):
     assert _state(hass, "calories").state == "unavailable"
 
 
-async def test_goals_are_kept_for_an_hour_then_dropped(hass, setup, freezer):
+async def test_goals_are_kept_for_twelve_hours_then_dropped(hass, setup, freezer):
     client = _client()
     entry = await setup(client)
     client.goals.side_effect = MfpBadReply("odd")
 
-    freezer.tick(timedelta(minutes=30))
+    freezer.tick(timedelta(hours=6))
+    await _refresh(hass, entry)
+    assert _state(hass, "calories").attributes["goal"] == 2000.0
+    status = entry.runtime_data.data.sources["goals"]
+    assert (status.ok, status.stale, status.error) == (False, True, "bad_reply")
+    assert status.updated.isoformat().startswith("2026-03-10T12:00:00")
+
+    freezer.tick(timedelta(hours=6))
     await _refresh(hass, entry)
     assert _state(hass, "calories").attributes["goal"] == 2000.0
 
-    freezer.tick(timedelta(minutes=31))
+    freezer.tick(timedelta(seconds=1))
     await _refresh(hass, entry)
     calories = _state(hass, "calories")
     assert calories.state == "300.0"
     assert "goal" not in calories.attributes
     assert "remaining" not in calories.attributes
+    assert entry.runtime_data.data.goal_source == "unavailable"
 
 
-async def test_goals_are_not_kept_across_midnight(hass, setup, freezer):
+async def test_a_failed_goals_read_is_retried_on_each_update(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client)
+    client.goals.side_effect = MfpUnavailable("down")
+
+    freezer.tick(timedelta(hours=6))
+    client.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+    freezer.tick(timedelta(minutes=15))
+    client.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+    client.goals.side_effect = None
+    client.goals.return_value = {"default_goal": {"energy": 1800}}
+    freezer.tick(timedelta(minutes=15))
+    await _refresh(hass, entry)
+    assert _state(hass, "calories").attributes["goal"] == 1800.0
+    status = entry.runtime_data.data.sources["goals"]
+    assert (status.ok, status.stale, status.error) == (True, False, None)
+
+    client.reset_mock()
+    freezer.tick(timedelta(minutes=15))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+
+
+async def test_goals_are_kept_across_midnight(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client, start="2026-03-10 23:50:00+00:00")
+
+    freezer.tick(timedelta(minutes=20))
+    client.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+    assert entry.runtime_data.data.date == "2026-03-11"
+    assert _state(hass, "calories").attributes["goal"] == 2000.0
+
+
+async def test_a_failed_goals_read_keeps_the_record_across_midnight(
+    hass, setup, freezer
+):
     client = _client()
     entry = await setup(client, start="2026-03-10 23:50:00+00:00")
     client.goals.side_effect = MfpUnavailable("down")
 
     freezer.tick(timedelta(minutes=20))
+    _want_goals(entry)
     await _refresh(hass, entry)
-    assert "goal" not in _state(hass, "calories").attributes
+    assert _state(hass, "calories").attributes["goal"] == 2000.0
+    assert entry.runtime_data.data.sources["goals"].stale is True
 
 
 async def test_water_is_kept_for_an_hour_then_unavailable(hass, setup, freezer):
@@ -734,6 +815,7 @@ async def test_goals_with_no_goals_reply_do_not_fail_the_update(hass, setup):
     client = _client()
     entry = await setup(client)
     client.goals.side_effect = MfpBadReply("no goals record")
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     assert entry.runtime_data.last_update_success is True
@@ -1010,6 +1092,7 @@ async def test_rotated_token_is_saved_when_one_source_fails(hass, setup):
     entry = await setup(client)
     client.refresh_token = "rotated-token"
     client.goals.side_effect = MfpUnavailable("down")
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     assert entry.runtime_data.last_update_success is True
@@ -1022,6 +1105,7 @@ async def test_rotated_token_is_saved_when_every_source_fails(hass, setup):
     client.refresh_token = "rotated-token"
     for name in ("diary", "goals", "water_ml"):
         getattr(client, name).side_effect = MfpUnavailable("down")
+    _want_goals(entry)
     await _refresh(hass, entry)
 
     assert entry.runtime_data.last_update_success is False
@@ -1112,3 +1196,152 @@ async def test_client_construction_failure_retries_setup(hass, setup, error):
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
     factory.assert_called_once_with(OLD_TOKEN, USER)
+
+
+# Reading the goals only now and then -----------------------------------------------
+
+
+async def test_goals_are_read_again_after_six_hours(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client)
+    client.reset_mock()
+
+    freezer.tick(timedelta(hours=6) - timedelta(seconds=1))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+
+    client.goals.return_value = {"default_goal": {"energy": 1900}}
+    client.reset_mock()
+    freezer.tick(timedelta(seconds=1))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+    assert _state(hass, "calories").attributes["goal"] == 1900.0
+
+    # The six hours now run from that read.
+    client.reset_mock()
+    freezer.tick(timedelta(hours=5, minutes=59))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+    client.reset_mock()
+    freezer.tick(timedelta(minutes=1))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+
+async def test_a_goals_request_is_used_once_then_the_interval_resumes(
+    hass, setup, freezer
+):
+    client = _client()
+    entry = await setup(client)
+    freezer.tick(timedelta(hours=1))
+    client.reset_mock()
+    _want_goals(entry)
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+    client.reset_mock()
+    freezer.tick(timedelta(minutes=15))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+
+    client.reset_mock()
+    freezer.tick(timedelta(hours=5, minutes=45))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+
+async def test_goals_served_from_the_record_are_reported_as_ok(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client)
+
+    freezer.tick(timedelta(hours=2))
+    await _refresh(hass, entry)
+    status = entry.runtime_data.data.sources["goals"]
+    assert status.ok is True
+    assert status.stale is False
+    assert status.error is None
+    assert status.updated.isoformat().startswith("2026-03-10T12:00:00")
+    assert _state(hass, "calories").attributes["goal"] == 2000.0
+
+
+async def test_the_weekday_goal_follows_the_date_between_goals_reads(
+    hass, setup, freezer
+):
+    client = _client()
+    # 2026-03-10 is a Tuesday.
+    client.goals.return_value = {
+        "default_goal": {"energy": {"value": 2000, "unit": "calories"}},
+        "daily_goals": [
+            {"day_of_week": "tuesday", "group_id": "g",
+             "energy": {"value": 1500, "unit": "calories"}},
+            {"day_of_week": "wednesday", "group_id": "g",
+             "energy": {"value": 1700, "unit": "calories"}},
+        ],
+    }
+    entry = await setup(client, start="2026-03-10 23:50:00+00:00")
+    assert _state(hass, "calories").attributes["goal"] == 1500.0
+
+    freezer.tick(timedelta(minutes=20))
+    client.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+    assert entry.runtime_data.data.date == "2026-03-11"
+    assert entry.runtime_data.data.goal_source == "daily"
+    assert _state(hass, "calories").attributes["goal"] == 1700.0
+
+
+async def test_a_failed_goals_read_at_setup_leaves_the_rest_working(hass, setup):
+    client = _client()
+    client.goals.side_effect = MfpUnavailable("down")
+    entry = await setup(client)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.data.goal_source == "unavailable"
+    calories = _state(hass, "calories")
+    assert calories.state == "300.0"
+    assert "goal" not in calories.attributes
+    assert _state(hass, "water").state == "500.0"
+
+    # With nothing stored, the next update asks again.
+    client.reset_mock()
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "goals", "water_ml"]
+
+
+async def test_a_stored_goals_record_does_not_count_as_a_successful_read(
+    hass, setup, freezer
+):
+    client = _client()
+    entry = await setup(client)
+    client.diary.side_effect = MfpUnavailable("down")
+    client.water_ml.side_effect = MfpUnavailable("down")
+    client.reset_mock()
+    await _refresh(hass, entry)
+
+    assert _asked(client) == ["diary", "water_ml"]
+    assert entry.runtime_data.last_update_success is False
+    assert _state(hass, "calories").state == "unavailable"
+
+    # The outage wait applies as it does when all three fail.
+    client.diary.side_effect = None
+    client.water_ml.side_effect = None
+    client.reset_mock()
+    freezer.tick(OUTAGE_PAUSE - timedelta(seconds=1))
+    await _refresh(hass, entry)
+    assert _asked(client) == []
+    freezer.tick(timedelta(seconds=1))
+    await _refresh(hass, entry)
+    assert _asked(client) == ["diary", "water_ml"]
+    assert entry.runtime_data.last_update_success is True
+
+
+async def test_reloading_the_entry_reads_the_goals_at_once(hass, setup, freezer):
+    client = _client()
+    entry = await setup(client)
+    freezer.tick(timedelta(minutes=15))
+    client.reset_mock()
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert _asked(client) == ["diary", "goals", "water_ml"]

@@ -8,7 +8,7 @@ The integration currently depends on [`Rift-Walker/mfp-api`](https://github.com/
 
 All requests go through one module, `custom_components/myfitnesspal/client.py`. No other module imports the upstream client, and that module contains no write call.
 
-A normal update makes three requests: one diary read (food and exercise together), one goals read and one water read.
+A normal update makes two requests: one diary read (food and exercise together) and one water read. The goals are read at start and then at most every six hours, which adds a third request to those updates.
 
 Signing in costs requests too. The access token lasts about an hour, so at start-up and roughly once an hour the first read is preceded by two requests to the sign-in server (a client token and a token renewal). A read answered with 401 is retried once after a renewal; there is no other retry.
 
@@ -44,7 +44,7 @@ Used for:
 - remaining values and percentage of goal
 - MyFitnessPal exercise-energy allocation settings used to calculate effective daily calorie and macro targets
 
-One goals request is made per coordinator update.
+One goals request is made at start and then at most every six hours. A per-weekday goal is still picked by the current date on every update, from the record on hand.
 
 HA-MyFitnessPal preserves both the selected unadjusted goal bundle (`base_goals`) and the exercise-adjusted daily values (`goals`). When MyFitnessPal is configured to assign exercise energy to the daily budget, real exercise calories and partner calorie-adjustment entries can change the effective daily goal. Macro targets are adjusted with MyFitnessPal's own exercise carbohydrate, fat and protein percentages (whole percents: 1 means 1 %) rather than a hard-coded ratio. An adjusted goal is never below zero.
 

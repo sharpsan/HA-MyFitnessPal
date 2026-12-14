@@ -4,6 +4,7 @@
 
 - This project now continues separately from the original HA-MyFitnessPal, starting from its 0.4.0 release. Documentation and issue links point to `sharpsan/HA-MyFitnessPal`; HACS users add that URL as the custom repository.
 - Read the food and exercise diaries in one request, so a normal update makes three requests to MyFitnessPal where it made four (plus two to renew the sign-in about once an hour, as before).
+- Read the goals at start and then at most every six hours, not on every update. A normal update is now two requests (diary and water). A goal changed in MyFitnessPal can take up to six hours to appear; reloading the integration reads it at once.
 - When MyFitnessPal does not answer at all, wait 14 minutes before asking again, even while Home Assistant retries the setup every minute or so.
 - A "too many requests" or "forbidden" answer from the water host pauses only the water reading; a refusal from that host alone no longer asks for a new sign-in.
 - Declare the minimum Home Assistant version, 2025.3.0, so HACS refuses older installations instead of failing at start-up.

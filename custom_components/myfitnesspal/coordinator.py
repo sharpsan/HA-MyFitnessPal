@@ -51,6 +51,11 @@ STALE_AFTER = timedelta(hours=1)
 THROTTLE_MIN_PAUSE = timedelta(hours=1)
 THROTTLE_MAX_PAUSE = timedelta(hours=24)
 
+# Goals change rarely: they are read at start, then at most this often.
+GOALS_INTERVAL = timedelta(hours=6)
+# If a goals read that is due fails, the last record is used up to this age.
+GOALS_MAX_AGE = timedelta(hours=12)
+
 # After an update in which nothing answered, wait this long before asking
 # again, however often setup is retried in the meantime.
 OUTAGE_PAUSE = DEFAULT_UPDATE_INTERVAL - timedelta(minutes=1)
@@ -115,6 +120,8 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         self.entry = entry
         self._client: Client | None = None
         self._good: dict[str, tuple[date, datetime, Any]] = {}
+        self._goals_record: tuple[datetime, dict[str, Any]] | None = None
+        self._goals_wanted = False
 
         super().__init__(
             hass,
@@ -191,6 +198,10 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         del self._pauses[key]
         return False
 
+    def request_goals(self) -> None:
+        """Read the goals again on the next update, however recent they are."""
+        self._goals_wanted = True
+
     def _save_token(self, refresh_token: str | None) -> None:
         """Store a rotated refresh token, whatever else happened."""
         if refresh_token and refresh_token != self.entry.data.get(CONF_REFRESH_TOKEN):
@@ -221,11 +232,29 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         # that host says to slow down, only water waits.
         water_paused = self._is_paused(water_key, now)
 
+        record = self._goals_record
+        goals_due = (
+            record is None or self._goals_wanted or now - record[0] >= GOALS_INTERVAL
+        )
+        skip = set()
+        if water_paused:
+            skip.add("water")
+        if not goals_due:
+            skip.add("goals")
+
         target_date = dt_util.now().date()
         values, errors, refresh_token = await self.hass.async_add_executor_job(
-            self._read, target_date, frozenset({"water"} if water_paused else ())
+            self._read, target_date, frozenset(skip)
         )
         self._save_token(refresh_token)
+        answered = set(values)
+        if "goals" in values:
+            self._goals_record = record = (now, values["goals"])
+            self._goals_wanted = False
+        elif record is not None and now - record[0] <= GOALS_MAX_AGE:
+            # Not due, or due and failed: the record on hand, read against
+            # today's date so a per-weekday goal follows the calendar.
+            values["goals"] = record[1]
 
         # The diary and goals reads prove whether the sign-in still holds; a
         # refusal from the water host alone does not.
@@ -263,6 +292,16 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
             else:
                 kind = _error_kind(errors.get(name))
 
+            if kind is None and name == "goals" and name not in answered:
+                assert record is not None
+                failed = _error_kind(errors.get(name)) if goals_due else None
+                sources[name] = SourceStatus(
+                    ok=failed is None,
+                    updated=record[0],
+                    error=failed,
+                    stale=failed is not None,
+                )
+                continue
             if kind is None:
                 self._good[name] = (target_date, now, parsed[name])
                 sources[name] = SourceStatus(ok=True, updated=now)
@@ -280,7 +319,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
                     ok=False, updated=kept[1] if kept else None, error=kind
                 )
 
-        if not any(status.ok for status in sources.values()):
+        if not any(sources[name].ok for name in answered):
             self._pauses.setdefault(all_key, now + OUTAGE_PAUSE)
             raise UpdateFailed(
                 "MyFitnessPal did not answer: "
