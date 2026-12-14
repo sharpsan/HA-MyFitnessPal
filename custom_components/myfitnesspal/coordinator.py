@@ -30,12 +30,12 @@ from .const import (
 )
 from .model import (
     _apply_exercise_energy_to_goals,
+    _day_totals,
     _effective_goals,
     _normalize_entries,
     _normalize_exercise_diary,
     _nutrient_value,
     _remaining_values,
-    _sum_totals,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -186,7 +186,7 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         if name == "diary":
             food, exercise = value
             return {
-                "totals": _sum_totals(food),
+                "totals": _day_totals(food),
                 "entries": _normalize_entries(food),
                 "exercise": _normalize_exercise_diary(exercise),
             }

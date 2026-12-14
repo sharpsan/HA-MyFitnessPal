@@ -21,6 +21,7 @@ from custom_components.myfitnesspal.const import (
     CONF_REFRESH_TOKEN,
     DOMAIN,
 )
+from custom_components.myfitnesspal.model import SENSOR_NUTRIENT_KEYS
 
 USER = "example-user-id"
 OLD_TOKEN = "example-refresh-token"
@@ -579,6 +580,55 @@ async def test_failed_diary_without_a_kept_value_hides_calories(hass, setup):
     assert _state(hass, "diary").state == "unavailable"
     assert _state(hass, "exercise_diary").state == "unavailable"
     assert _state(hass, "water").state == "500.0"
+
+
+# Empty day ----------------------------------------------------------------------
+
+
+async def test_a_day_with_nothing_logged_reads_zero_with_the_goal_remaining(
+    hass, setup
+):
+    client = _client()
+    client.diary.return_value = ([], [])
+    client.goals.return_value = {"default_goal": {"energy": 2000, "protein": 100}}
+    entry = await setup(client)
+
+    calories = _state(hass, "calories")
+    assert float(calories.state) == 0
+    assert calories.attributes["remaining"] == 2000.0
+    assert calories.attributes["percent_of_goal"] == 0.0
+    assert float(_state(hass, "protein").state) == 0
+    assert _state(hass, "protein").attributes["remaining"] == 100.0
+
+    diary = _state(hass, "diary")
+    assert diary.state == "0"
+    assert diary.attributes["totals"]["energy"] == 0
+    assert diary.attributes["totals"]["protein"] == 0
+    assert diary.attributes["remaining"] == {"energy": 2000.0, "protein": 100.0}
+
+    totals = entry.runtime_data.data.totals
+    assert set(totals) == set(SENSOR_NUTRIENT_KEYS)
+    assert all(value == 0 for value in totals.values())
+    assert totals["fiber"] == 0
+    assert totals["added_sugars"] == 0
+
+
+async def test_failed_diary_is_unavailable_not_zero(hass, setup):
+    client = _client()
+    client.diary.side_effect = MfpUnavailable("down")
+    await setup(client)
+
+    assert _state(hass, "calories").state == "unavailable"
+    assert _state(hass, "diary").state == "unavailable"
+
+
+async def test_a_nutrient_no_entry_provided_stays_unknown(hass, setup):
+    entry = await setup()
+
+    totals = entry.runtime_data.data.totals
+    assert totals == {"energy": 300.0}
+    assert "fiber" not in totals
+    assert float(_state(hass, "calories").state) == 300
 
 
 # Refresh token ------------------------------------------------------------------

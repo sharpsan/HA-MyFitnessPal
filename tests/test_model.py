@@ -19,3 +19,12 @@ def test_model_imports_no_homeassistant_or_mfp_api() -> None:
     for name in imported:
         root = name.split(".")[0]
         assert root not in {"homeassistant", "mfp_api"}, name
+
+
+def test_every_nutrient_sensor_is_zeroed_on_an_empty_day() -> None:
+    from custom_components.myfitnesspal import model
+    from custom_components.myfitnesspal.sensor import PRIMARY_SENSORS, SECONDARY_SENSORS
+
+    sensor_keys = {d.nutrient_key for d in (*PRIMARY_SENSORS, *SECONDARY_SENSORS)}
+    assert set(model.SENSOR_NUTRIENT_KEYS) == sensor_keys
+    assert model._day_totals([]) == dict.fromkeys(sensor_keys, 0.0)

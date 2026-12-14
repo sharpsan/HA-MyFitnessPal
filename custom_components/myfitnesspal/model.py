@@ -169,6 +169,35 @@ def _sum_totals(entries: list[dict[str, Any]]) -> dict[str, float]:
     return totals
 
 
+# The nutrients that have a sensor (the nutrient_key of each sensor description).
+SENSOR_NUTRIENT_KEYS: tuple[str, ...] = (
+    "energy",
+    "carbohydrates",
+    "protein",
+    "fat",
+    "fiber",
+    "sugar",
+    "saturated_fat",
+    "polyunsaturated_fat",
+    "monounsaturated_fat",
+    "trans_fat",
+    "cholesterol",
+    "sodium",
+    "potassium",
+    "added_sugars",
+)
+
+
+def _day_totals(entries: list[dict[str, Any]]) -> dict[str, float]:
+    """Return the day's totals; a diary read with no entries is a real zero.
+
+    With entries, a nutrient none of them provided stays out of the result.
+    """
+    if not entries:
+        return {key: 0.0 for key in SENSOR_NUTRIENT_KEYS}
+    return _sum_totals(entries)
+
+
 def _weight_in_kg(raw: Any) -> float | None:
     """Normalize a MyFitnessPal exercise weight to kilograms."""
     if not isinstance(raw, dict):

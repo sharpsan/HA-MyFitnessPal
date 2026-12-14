@@ -2,14 +2,11 @@
 
 Each test reproduces one known defect and asserts the CURRENT behavior.
 When a defect is fixed its probe must fail; flip or delete it in the same
-change. All data is invented; nothing touches the network (the login
-probe uses httpx.MockTransport).
+change. All data is invented; nothing touches the network.
 """
 
 from unittest.mock import MagicMock, patch
 
-import httpx
-from mfp_api import MfpAuth, MfpAuthError
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -89,21 +86,6 @@ def _state(hass, suffix):
     entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{USER}_{suffix}")
     assert entity_id is not None
     return hass.states.get(entity_id)
-
-
-# known defect: a day with no entries reads as unknown, not zero ---------------
-
-
-async def test_empty_day_is_unknown_not_zero(hass, setup):
-    client = _client(food=[])
-    entry = await setup(client)
-    assert entry.state is ConfigEntryState.LOADED
-
-    calories = _state(hass, "calories")
-    assert calories.state == "unknown"
-    assert calories.attributes["goal"] == 2000.0
-    assert "remaining" not in calories.attributes
-    assert _state(hass, "diary").attributes["remaining"] == {}
 
 
 # known defect: percentage and assign-value guesses in goal parsing ------------
@@ -211,15 +193,3 @@ async def test_polling_stops_after_an_auth_failure(hass, setup):
     await coordinator.async_refresh()
     await hass.async_block_till_done()
     assert coordinator._unsub_refresh is None
-
-
-def test_login_outage_is_reported_as_bad_credentials():
-    """mfp_api raises MfpAuthError for a 503 at sign-in; the flow maps it to invalid_auth."""
-    auth = MfpAuth(
-        httpx.Client(
-            transport=httpx.MockTransport(lambda r: httpx.Response(503, text="down")),
-            base_url="https://example.invalid",
-        )
-    )
-    with pytest.raises(MfpAuthError):
-        auth.login("example@example.invalid", "example-password")

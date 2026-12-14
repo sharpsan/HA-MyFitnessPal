@@ -54,7 +54,7 @@ The following secondary nutrient sensors are created but disabled by default. En
 - Potassium
 - Added sugars
 
-These secondary sensors reuse the diary data already fetched by the coordinator and therefore add no extra MyFitnessPal API requests. If MyFitnessPal does not provide a particular nutrient for the foods logged that day, the corresponding sensor remains unavailable/unknown rather than pretending the value is zero.
+These secondary sensors reuse the diary data already fetched by the coordinator and therefore add no extra MyFitnessPal API requests. If MyFitnessPal does not provide a particular nutrient for the foods logged that day, the corresponding sensor remains unknown rather than pretending the value is zero. A day with nothing logged yet reads as zero.
 
 The **Nutrition diary** sensor exposes today's normalized food entries as attributes, including meal, food name, brand, servings, serving size and nutrients. It also exposes daily totals, unadjusted `base_goals`, effective `goals`, `remaining`, `goal_adjustment_calories` and `water_ml`.
 
