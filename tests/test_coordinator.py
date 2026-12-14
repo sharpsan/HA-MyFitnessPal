@@ -2768,6 +2768,22 @@ async def test_nothing_is_asked_while_an_unload_is_under_way(hass, setup, freeze
     assert coordinator.last_update_success is True
 
 
+async def test_a_failed_update_stays_failed_while_an_unload_is_under_way(
+    hass, setup, freezer
+):
+    client, entry = await _fail_everything_for_a_long_time(hass, setup, freezer)
+    coordinator = entry.runtime_data
+    assert coordinator.data is not None
+
+    await coordinator.async_wait_idle()
+    client.reset_mock()
+    freezer.tick(timedelta(minutes=1))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert client.method_calls == []
+    assert coordinator.last_update_success is False
+
+
 async def test_an_unload_that_raises_leaves_updates_running(hass, setup, freezer):
     client = _client()
     entry = await setup(client)

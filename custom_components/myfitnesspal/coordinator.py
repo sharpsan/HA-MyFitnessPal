@@ -415,8 +415,9 @@ class MyFitnessPalCoordinator(DataUpdateCoordinator[MyFitnessPalData]):
         # One update at a time, whatever asked for it.
         async with self._update_lock:
             if self._closing:
-                # Nothing is asked, and what is shown stays as it is.
-                if self.data is not None:
+                # Nothing is asked, and what is shown stays as it is: a
+                # failed update stays failed.
+                if self.data is not None and self.last_update_success:
                     return self.data
                 raise UpdateFailed("The integration is being unloaded")
             try:
