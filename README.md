@@ -74,7 +74,53 @@ The **Exercise diary** sensor exposes today's normalized real exercise entries s
 
 Cardio entries can include duration, calories, start time, METS and optional heart-rate values. Tested strength entries include sets, reps per set, total reps and weight. Strength weight is normalized internally to kilograms while the raw MyFitnessPal value/unit is preserved in the diary metadata. In the tested account MyFitnessPal returned strength weight in pounds even though the app was configured metrically.
 
+The `entries` attribute of the Nutrition diary sensor and the `entries` and `calorie_adjustments` attributes of the Exercise diary sensor are still available for templates and automations, but they are not stored in history (they are large and change on every update). Cards and other dashboards should use the [data feed](#data-feed) instead of reading them.
+
 Exercise entries arrive in the same request as the food diary, so they add no MyFitnessPal traffic. If that request fails, the nutrition and exercise entities keep their last values from the same day for up to an hour and then become unavailable instead of reporting false zero values.
+
+## Data feed
+
+For people building their own cards, the integration offers today's data over Home Assistant's websocket API. Subscribing makes no request to MyFitnessPal: it sends what the integration already holds, and again after each update. Both commands are open to any signed-in user.
+
+- `{"type": "myfitnesspal/accounts"}` answers `{"accounts": [{"entry_id": "...", "title": "..."}]}` for each loaded account, sorted by title.
+- `{"type": "myfitnesspal/subscribe", "entry_id": "..."}` answers with a result and then sends one `event` message at once and another after every update, until you unsubscribe (`unsubscribe_events`) or the connection closes. `entry_id` can be left out when exactly one account is loaded. An unknown or not loaded `entry_id`, or none loaded, gives the error `not_found`; with several loaded and no `entry_id` the error is `ambiguous`.
+
+Each event holds exactly these fields:
+
+```json
+{
+  "version": 1,
+  "entry_id": "0123456789abcdef",
+  "date": "2026-03-10",
+  "ok": true,
+  "waiting_until": null,
+  "sources": {
+    "diary": {"ok": true, "stale": false, "error": null, "updated": "2026-03-10T12:00:00+00:00"},
+    "goals": {"ok": true, "stale": false, "error": null, "updated": "2026-03-10T12:00:00+00:00"},
+    "water": {"ok": false, "stale": true, "error": "unavailable", "updated": "2026-03-10T11:45:00+00:00"}
+  },
+  "totals": {"energy": 450.0},
+  "goals": {"energy": 2000.0},
+  "base_goals": {"energy": 2000.0},
+  "remaining": {"energy": 1550.0},
+  "goal_adjustment": "off",
+  "goal_source": "default",
+  "water_ml": 500.0,
+  "has_diary": true,
+  "meals": [
+    {"name": "Breakfast", "calories": 450.0, "entries": [{"id": "...", "meal": "Breakfast", "food": "Example Oats", "...": "..."}]}
+  ],
+  "exercise": {"entries": [], "calorie_adjustments": [], "calories": 0.0, "duration_minutes": 0.0}
+}
+```
+
+- `date` is null, and `sources`, `totals`, `goals`, `base_goals` and `remaining` are empty, when the integration holds no data. `ok` is true when the latest update worked and there is data.
+- `waiting_until` is the time updates resume when they are all waiting (after MyFitnessPal asked for fewer requests or did not answer), otherwise null.
+- Each source says whether its latest read worked (`ok`), whether the value shown is an older one kept from the same day (`stale`), what went wrong (`error`) and when the value was read (`updated`).
+- When the account is unloaded (for example while the integration reloads), one event with `ok` false and no data is sent. The subscription stays, and events carry on when the account is loaded again.
+- `has_diary` is true when there is a diary to show, fresh or kept. When it is false, `meals` is empty.
+- `meals` are in the order they first appear in the diary. `entries` are the same entries the Nutrition diary sensor has in its `entries` attribute. `calories` is the sum of the meal's energy, null when no entry has an energy value. A meal without a name has the name `""`.
+- `exercise` is null when the exercise data is unknown. Otherwise it holds the real exercise entries, the partner calorie adjustments, and the totals of calories and minutes (null when unknown).
 
 ## Options
 

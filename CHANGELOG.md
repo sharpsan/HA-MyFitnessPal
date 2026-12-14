@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a data feed over Home Assistant's websocket API (`myfitnesspal/accounts` and `myfitnesspal/subscribe`) that sends the day's meals, totals, goals, water and exercise now and after every update. Subscribing makes no request to MyFitnessPal. Cards should use it instead of sensor attributes.
+- The `entries` attribute of the Nutrition diary sensor and the `entries` and `calorie_adjustments` attributes of the Exercise diary sensor are no longer stored in history. They are still available on the sensors for templates and automations.
 - Add a diagnostics download: versions, options, how each read went and the shape of the data (counts and key names), with no tokens, names, diary dates or values, so it is safe to attach to a bug report.
 - Add Calorie goal and Calories remaining sensors (the remaining amount is negative when over the goal), and disabled-by-default goal and remaining sensors for carbohydrates, protein and fat. They read data already fetched and add no requests. The existing sensors and attributes are unchanged.
 - The MyFitnessPal device is now shown as a service rather than a hardware device.

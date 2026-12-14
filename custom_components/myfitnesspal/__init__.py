@@ -14,6 +14,12 @@ from homeassistant.helpers.typing import ConfigType
 from .const import MIDNIGHT_REFRESH_AT
 from .coordinator import MyFitnessPalCoordinator
 from .entity import MyFitnessPalConfigEntry
+from .websocket import (
+    async_attach as async_attach_feed,
+)
+from .websocket import (
+    async_register as async_register_websocket,
+)
 
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 
@@ -41,6 +47,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: MyFitnessPalConfigEntry
 ) -> bool:
     """Set up MyFitnessPal from a config entry."""
+    async_register_websocket(hass)
     coordinator = MyFitnessPalCoordinator(hass, entry)
     try:
         await coordinator.async_config_entry_first_refresh()
@@ -76,6 +83,7 @@ async def async_setup_entry(
     except Exception:
         await hass.async_add_executor_job(coordinator.close)
         raise
+    async_attach_feed(hass, entry)
     return True
 
 

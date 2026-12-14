@@ -7,7 +7,8 @@
   "config_flow": true,
   "dependencies": [
     "frontend",
-    "http"
+    "http",
+    "websocket_api"
   ],
   "documentation": "https://github.com/sharpsan/HA-MyFitnessPal",
   "integration_type": "service",

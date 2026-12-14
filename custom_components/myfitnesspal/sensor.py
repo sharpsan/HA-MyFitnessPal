@@ -404,6 +404,8 @@ class MyFitnessPalDiarySensor(MyFitnessPalEntity):
 
     _attr_translation_key = "diary"
     _attr_icon = "mdi:food-apple-outline"
+    # Large, and rewritten on every update: kept in the state, not in history.
+    _unrecorded_attributes = frozenset({"entries"})
 
     def __init__(self, coordinator: MyFitnessPalCoordinator) -> None:
         super().__init__(coordinator)
@@ -498,6 +500,8 @@ class MyFitnessPalExerciseDiarySensor(MyFitnessPalExerciseEntity):
 
     _attr_translation_key = "exercise_diary"
     _attr_icon = "mdi:dumbbell"
+    # Large, and rewritten on every update: kept in the state, not in history.
+    _unrecorded_attributes = frozenset({"entries", "calorie_adjustments"})
 
     def __init__(self, coordinator: MyFitnessPalCoordinator) -> None:
         super().__init__(coordinator)
